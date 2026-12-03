@@ -3,11 +3,7 @@ import { createApiKeyMaterial } from "./api-keys";
 import { writeAudit } from "./audit";
 import { prisma } from "./db";
 import { AppError } from "./errors";
-
-function getWIBDate(): Date {
-  // Server sudah set TZ=Asia/Jakarta, jadi Date.now() sudah WIB
-  return new Date();
-}
+import { parseStoredInstant } from "./exam-rules";
 
 const clientSchema = z.object({
   name: z.string().trim().min(1, "Isi nama klien.").max(150),
@@ -56,7 +52,7 @@ export async function revokeApiClient(actorId: number, clientId: number, ipAddre
   if (!existing) throw new AppError("Klien tidak ditemukan.", 404);
   await prisma.apiClient.update({
     where: { id: clientId },
-    data: { status: "REVOKED", revokedAt: getWIBDate() },
+    data: { status: "REVOKED", revokedAt: new Date() },
   });
   await writeAudit({
     userId: actorId,
@@ -76,7 +72,7 @@ export async function createClientKey(actorId: number, clientId: number, input: 
     where: {
       clientId,
       revokedAt: null,
-      OR: [{ expiresAt: null }, { expiresAt: { gt: getWIBDate() } }],
+      OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
     },
   });
   if (active >= 2) throw new AppError("Klien ini sudah memiliki dua kunci aktif.", 422);
@@ -86,7 +82,7 @@ export async function createClientKey(actorId: number, clientId: number, input: 
       clientId,
       prefix: material.prefix,
       keyHash: material.keyHash,
-      expiresAt: parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null,
+      expiresAt: parsed.data.expiresAt ? parseStoredInstant(parsed.data.expiresAt) : null,
     },
   });
   await writeAudit({
@@ -103,7 +99,7 @@ export async function createClientKey(actorId: number, clientId: number, input: 
 export async function revokeClientKey(actorId: number, clientId: number, keyId: number, ipAddress: string) {
   const key = await prisma.apiKey.findUnique({ where: { id: keyId } });
   if (!key || key.clientId !== clientId) throw new AppError("Kunci tidak ditemukan.", 404);
-  await prisma.apiKey.update({ where: { id: keyId }, data: { revokedAt: getWIBDate() } });
+  await prisma.apiKey.update({ where: { id: keyId }, data: { revokedAt: new Date() } });
   await writeAudit({
     userId: actorId,
     action: "REVOKE_API_KEY",

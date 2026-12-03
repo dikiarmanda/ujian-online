@@ -270,7 +270,3 @@ export function DataTable({
     </div>
   );
 }
-
-export function PaginatedDataTable(props: DataTableProps) {
-  return <DataTable {...props} />;
-}

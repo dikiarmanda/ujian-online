@@ -57,35 +57,6 @@ export function parseStoredInstant(value: string | number | null | undefined): D
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-export function parseExamDate(value: string): Date {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(value) && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) {
-    throw new Error("Tanggal ujian tidak valid.");
-  }
-  return new Date(`${value}T00:00:00.000Z`);
-}
-
-export function formatExamDate(value: Date): string {
-  const months = [
-    "Januari",
-    "Februari",
-    "Maret",
-    "April",
-    "Mei",
-    "Juni",
-    "Juli",
-    "Agustus",
-    "September",
-    "Oktober",
-    "November",
-    "Desember",
-  ];
-  const date = new Date(value);
-  const day = date.getUTCDate();
-  const month = months[date.getUTCMonth()];
-  const year = date.getUTCFullYear();
-  return `${day} ${month} ${year}`;
-}
-
 export function parseJakartaDateTime(value: string): Date {
   // datetime-local input menghasilkan format: YYYY-MM-DDTHH:mm
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) {

@@ -8,7 +8,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 export async function POST(req: Request, ctx: Ctx) {
   return withErrors(async () => {
-    const user = await requireApiUser(req, ["ADMIN", "GRADER"]);
+    const user = await requireApiUser(req, ["ADMIN"]);
     const { id } = await ctx.params;
     const examId = Number(id);
     const exam = await startExam(examId, user.userId, requestIp(req));

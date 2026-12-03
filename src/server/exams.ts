@@ -1,20 +1,21 @@
 import { z } from "zod";
 import { assertJenjangPackagesComplete, parseCompetitionJenjang, type JenjangGroup } from "@/lib/jenjang";
+import { asExamClock, getExamStatus, MAX_EXTRA_MINUTES, scheduleError } from "@/lib/exam-schedule";
+import { formatJakartaInput } from "@/lib/time";
 import { writeAudit } from "./audit";
 import { getCompetitionById, invalidateCompetitionCache } from "./competitions";
 import { prisma } from "./db";
 import { ombn } from "./ombn-db";
 import { AppError } from "./errors";
-import { parseExamDate, parseJakartaDateTime } from "./exam-rules";
-import { writeExamState } from "./exam-state";
+import { computeDeadline, parseJakartaDateTime } from "./exam-rules";
+import { refreshExamCache } from "./exam-state";
+import { logWarn } from "./logger";
 import { applyPackageSnapshot, prefetchExamPackages } from "./packages";
 
-function getWIBDate(): Date {
-  // Server sudah set TZ=Asia/Jakarta, jadi Date.now() sudah WIB
-  return new Date();
-}
-
 const packageByJenjangSchema = z.record(z.string(), z.number().int().positive());
+
+const lateEntrySchema = z.number().int().min(0).max(24 * 60).nullable();
+const reasonSchema = z.string().trim().min(5, "Alasan minimal 5 karakter.").max(500);
 
 const createExamSchema = z.object({
   name: z.string().min(1).max(255),
@@ -22,10 +23,14 @@ const createExamSchema = z.object({
   competitionLevel: z.enum(["KABUPATEN", "PROVINSI", "NASIONAL"]).default("KABUPATEN"),
   attendanceOpensAt: z.string(),
   startsAt: z.string(),
+  endsAt: z.string(),
   durationMinutes: z.number().int().positive().max(600),
+  lateEntryMinutes: lateEntrySchema.default(10),
+  scheduleMode: z.enum(["OTOMATIS", "MANUAL"]).default("OTOMATIS"),
   shuffleQuestions: z.boolean().default(true),
   shuffleOptions: z.boolean().default(true),
   calculatorMode: z.enum(["TIDAK", "DASAR", "SCIENTIFIC"]).default("TIDAK"),
+  requireSeb: z.boolean().default(true),
   status: z.enum(["DRAFT", "PUBLISHED", "ARCHIVED"]).default("DRAFT"),
   packages: packageByJenjangSchema,
 });
@@ -35,21 +40,44 @@ const updateExamSchema = z.object({
   competitionLevel: z.enum(["KABUPATEN", "PROVINSI", "NASIONAL"]).optional(),
   attendanceOpensAt: z.string().optional(),
   startsAt: z.string().optional(),
+  endsAt: z.string().optional(),
   durationMinutes: z.number().int().positive().max(600).optional(),
+  lateEntryMinutes: lateEntrySchema.optional(),
+  scheduleMode: z.enum(["OTOMATIS", "MANUAL"]).optional(),
   shuffleQuestions: z.boolean().optional(),
   shuffleOptions: z.boolean().optional(),
   calculatorMode: z.enum(["TIDAK", "DASAR", "SCIENTIFIC"]).optional(),
+  requireSeb: z.boolean().optional(),
   status: z.enum(["DRAFT", "PUBLISHED", "ARCHIVED"]).optional(),
   packages: packageByJenjangSchema.optional(),
 });
 
-function parseSchedule(input: { attendanceOpensAt: string; startsAt: string }) {
-  const attendanceOpensAt = parseJakartaDateTime(input.attendanceOpensAt);
-  const startsAt = parseJakartaDateTime(input.startsAt);
-  if (!(attendanceOpensAt < startsAt)) {
-    throw new AppError("Waktu absensi harus sebelum jadwal mulai.", 400);
+function parseSchedule(input: {
+  attendanceOpensAt: string;
+  startsAt: string;
+  endsAt: string;
+  durationMinutes: number;
+  lateEntryMinutes: number | null;
+}) {
+  let attendanceOpensAt: Date;
+  let startsAt: Date;
+  let endsAt: Date;
+  try {
+    attendanceOpensAt = parseJakartaDateTime(input.attendanceOpensAt);
+    startsAt = parseJakartaDateTime(input.startsAt);
+    endsAt = parseJakartaDateTime(input.endsAt);
+  } catch {
+    throw new AppError("Waktu tidak valid. Isi tanggal dan jam dalam WIB.", 400);
   }
-  return { attendanceOpensAt, startsAt };
+  const message = scheduleError({
+    attendanceOpensAt,
+    startsAt,
+    endsAt,
+    durationMinutes: input.durationMinutes,
+    lateEntryMinutes: input.lateEntryMinutes,
+  });
+  if (message) throw new AppError(message, 400);
+  return { attendanceOpensAt, startsAt, endsAt };
 }
 
 const GROUPS: JenjangGroup[] = ["SD", "SMP", "SMA", "SMK"];
@@ -108,7 +136,13 @@ export async function createExam(input: unknown, actorId: number, ipAddress?: st
   if (!parsed.success) throw new AppError(parsed.error.issues[0]?.message ?? "Ujian tidak valid.", 400);
 
   const competition = await getCompetitionById(parsed.data.competitionId);
-  const schedule = parseSchedule(parsed.data);
+  const schedule = parseSchedule({
+    attendanceOpensAt: parsed.data.attendanceOpensAt,
+    startsAt: parsed.data.startsAt,
+    endsAt: parsed.data.endsAt,
+    durationMinutes: parsed.data.durationMinutes,
+    lateEntryMinutes: parsed.data.lateEntryMinutes,
+  });
   const requiredGroups = competition.jenjangGroups.length > 0
     ? competition.jenjangGroups
     : (Object.keys(parsed.data.packages) as JenjangGroup[]);
@@ -133,10 +167,14 @@ export async function createExam(input: unknown, actorId: number, ipAddress?: st
           jenjangGroups: JSON.stringify(requiredGroups),
           attendanceOpensAt: schedule.attendanceOpensAt,
           startsAt: schedule.startsAt,
+          endsAt: schedule.endsAt,
           durationMinutes: parsed.data.durationMinutes,
+          lateEntryMinutes: parsed.data.lateEntryMinutes,
+          scheduleMode: parsed.data.scheduleMode,
           shuffleQuestions: parsed.data.shuffleQuestions,
           shuffleOptions: parsed.data.shuffleOptions,
           calculatorMode: parsed.data.calculatorMode,
+          requireSeb: parsed.data.requireSeb,
           status: parsed.data.status,
           createdById: actorId,
         },
@@ -150,11 +188,22 @@ export async function createExam(input: unknown, actorId: number, ipAddress?: st
       return created;
     });
     await invalidateCompetitionCache();
-    await writeExamState(exam.id, {
-      phase: exam.phase,
-      startedAt: null,
+    await refreshExamCache(exam.id);
+    await writeAudit({
+      userId: actorId,
+      action: "ujian_dijadwalkan",
+      entityType: "exam",
+      entityId: exam.id,
+      ipAddress,
+      meta: {
+        scheduleMode: exam.scheduleMode,
+        attendanceOpensAt: exam.attendanceOpensAt.toISOString(),
+        startsAt: exam.startsAt.toISOString(),
+        endsAt: exam.endsAt.toISOString(),
+        durationMinutes: exam.durationMinutes,
+        lateEntryMinutes: exam.lateEntryMinutes,
+      },
     });
-    await writeAudit({ userId: actorId, action: "CREATE_EXAM", entityType: "exam", entityId: exam.id, ipAddress });
     return exam;
   } catch (error) {
     if (error instanceof AppError) throw error;
@@ -171,20 +220,20 @@ export async function updateExam(id: number, input: unknown, actorId: number, ip
     include: { packages: true },
   });
   if (!existing) throw new AppError("Ujian tidak ditemukan.", 404);
-  if (existing.phase === "RUNNING") {
-    throw new AppError("Ujian yang sedang berjalan tidak dapat diubah jadwalnya.", 409);
+  const scheduleStatus = getExamStatus(asExamClock(existing), new Date());
+  if (scheduleStatus === "berlangsung") {
+    throw new AppError("Jadwal tidak dapat diubah saat ujian berlangsung. Gunakan tunda mulai, tambah waktu, atau akhiri.", 409);
   }
 
-  let schedule = {
-    attendanceOpensAt: existing.attendanceOpensAt,
-    startsAt: existing.startsAt,
-  };
-  if (parsed.data.attendanceOpensAt || parsed.data.startsAt) {
-    schedule = parseSchedule({
-      attendanceOpensAt: parsed.data.attendanceOpensAt ?? formatJakartaInput(existing.attendanceOpensAt),
-      startsAt: parsed.data.startsAt ?? formatJakartaInput(existing.startsAt),
-    });
-  }
+  const durationMinutes = parsed.data.durationMinutes ?? existing.durationMinutes;
+  const lateEntryMinutes = parsed.data.lateEntryMinutes === undefined ? existing.lateEntryMinutes : parsed.data.lateEntryMinutes;
+  const schedule = parseSchedule({
+    attendanceOpensAt: parsed.data.attendanceOpensAt ?? formatJakartaInput(existing.attendanceOpensAt),
+    startsAt: parsed.data.startsAt ?? formatJakartaInput(existing.startsAt),
+    endsAt: parsed.data.endsAt ?? formatJakartaInput(existing.endsAt),
+    durationMinutes,
+    lateEntryMinutes,
+  });
 
   let requiredGroups: JenjangGroup[] = [];
   // Coba ambil dari OMBN dulu (sumber kebenaran)
@@ -233,19 +282,20 @@ export async function updateExam(id: number, input: unknown, actorId: number, ip
         jenjangGroups: JSON.stringify(requiredGroups),
         attendanceOpensAt: schedule.attendanceOpensAt,
         startsAt: schedule.startsAt,
-        durationMinutes: parsed.data.durationMinutes ?? existing.durationMinutes,
+        endsAt: schedule.endsAt,
+        durationMinutes,
+        lateEntryMinutes,
+        scheduleMode: parsed.data.scheduleMode ?? existing.scheduleMode,
         shuffleQuestions: parsed.data.shuffleQuestions ?? existing.shuffleQuestions,
         shuffleOptions: parsed.data.shuffleOptions ?? existing.shuffleOptions,
         calculatorMode: parsed.data.calculatorMode ?? existing.calculatorMode,
+        requireSeb: parsed.data.requireSeb ?? existing.requireSeb,
         status: nextStatus,
       },
     });
   });
 
-  await writeExamState(id, {
-    phase: existing.phase,
-    startedAt: existing.startedAt?.toISOString() ?? null,
-  });
+  await refreshExamCache(id);
 
   // Log calculator mode change separately if changed
   if (parsed.data.calculatorMode && parsed.data.calculatorMode !== existing.calculatorMode) {
@@ -262,16 +312,33 @@ export async function updateExam(id: number, input: unknown, actorId: number, ip
     });
   }
 
-  await writeAudit({ userId: actorId, action: "UPDATE_EXAM", entityType: "exam", entityId: id, ipAddress });
-}
-
-function formatJakartaInput(value: Date): string {
-  const year = value.getFullYear();
-  const month = String(value.getMonth() + 1).padStart(2, "0");
-  const day = String(value.getDate()).padStart(2, "0");
-  const hour = String(value.getHours()).padStart(2, "0");
-  const minute = String(value.getMinutes()).padStart(2, "0");
-  return `${year}-${month}-${day}T${hour}:${minute}`;
+  await writeAudit({
+    userId: actorId,
+    action: "jadwal_diubah",
+    entityType: "exam",
+    entityId: id,
+    ipAddress,
+    meta: {
+      before: {
+        attendanceOpensAt: existing.attendanceOpensAt.toISOString(),
+        startsAt: existing.startsAt.toISOString(),
+        endsAt: existing.endsAt.toISOString(),
+        durationMinutes: existing.durationMinutes,
+        lateEntryMinutes: existing.lateEntryMinutes,
+        scheduleMode: existing.scheduleMode,
+        status: existing.status,
+      },
+      after: {
+        attendanceOpensAt: schedule.attendanceOpensAt.toISOString(),
+        startsAt: schedule.startsAt.toISOString(),
+        endsAt: schedule.endsAt.toISOString(),
+        durationMinutes,
+        lateEntryMinutes,
+        scheduleMode: parsed.data.scheduleMode ?? existing.scheduleMode,
+        status: parsed.data.status ?? existing.status,
+      },
+    },
+  });
 }
 
 export async function startExam(examId: number, actorId: number, ipAddress?: string) {
@@ -280,70 +347,192 @@ export async function startExam(examId: number, actorId: number, ipAddress?: str
     include: { packages: true },
   });
   if (!exam) throw new AppError("Ujian tidak ditemukan.", 404);
+  if (exam.scheduleMode !== "MANUAL") {
+    throw new AppError("Ujian otomatis terbuka sesuai jadwal. Tombol mulai hanya untuk mode manual.", 409);
+  }
   if (exam.status !== "PUBLISHED") throw new AppError("Hanya ujian terbit yang dapat dimulai.", 409);
+  const now = new Date();
+  const status = getExamStatus(asExamClock(exam), now);
+  if (status === "selesai") throw new AppError("Ujian sudah selesai.", 409);
+  if (exam.phase === "RUNNING" || exam.startedAt) return exam;
 
-  if (exam.phase === "RUNNING") {
-    return exam; // idempotent
-  }
-  if (exam.phase !== "NOT_STARTED") {
-    throw new AppError("Ujian tidak dalam kondisi siap mulai.", 409);
-  }
-
-  const now = getWIBDate();
   const updated = await prisma.exam.update({
     where: { id: examId },
     data: { phase: "RUNNING", startedAt: now, startedById: actorId },
   });
-  await writeExamState(examId, {
-    phase: "RUNNING",
-    startedAt: now.toISOString(),
-  });
+  await refreshExamCache(examId);
   await prefetchExamPackages(examId);
   await writeAudit({
     userId: actorId,
-    action: "START_EXAM",
+    action: "ujian_dimulai_manual",
     entityType: "exam",
     entityId: examId,
     ipAddress,
+    meta: { startsAt: exam.startsAt.toISOString(), startedAt: now.toISOString() },
   });
   return updated;
 }
 
-export async function endExam(examId: number, actorId: number, ipAddress?: string) {
+async function closeOpenAttempts(examId: number) {
+  const { finalizeAttempt } = await import("./attempts");
+  const openAttempts = await prisma.examAttempt.findMany({
+    where: { examId, status: "IN_PROGRESS" },
+    select: { id: true },
+  });
+  let closed = 0;
+  for (const attempt of openAttempts) {
+    try {
+      await finalizeAttempt(attempt.id, "TIME_EXPIRED", undefined, undefined, "ujian_diakhiri");
+      closed += 1;
+    } catch (error) {
+      logWarn("auto_submit_gagal", {
+        ujianId: examId,
+        sesiId: attempt.id,
+        msg: error instanceof Error ? error.message : "gagal menutup attempt",
+      });
+    }
+  }
+  return closed;
+}
+
+export async function endExam(examId: number, actorId: number, ipAddress?: string, reason?: string) {
+  const parsedReason = reasonSchema.safeParse(reason ?? "");
+  if (!parsedReason.success) throw new AppError(parsedReason.error.issues[0]?.message ?? "Alasan wajib diisi.", 400);
   const exam = await prisma.exam.findUnique({ where: { id: examId, deletedAt: null } });
   if (!exam) throw new AppError("Ujian tidak ditemukan.", 404);
   if (exam.status !== "PUBLISHED") throw new AppError("Hanya ujian terbit yang dapat diakhiri.", 409);
-  if (exam.phase !== "RUNNING") throw new AppError("Ujian tidak sedang berjalan.", 409);
+  if (exam.endedAt) return exam;
+  const status = getExamStatus(asExamClock(exam), new Date());
+  if (status !== "berlangsung" && status !== "ruang_tunggu") {
+    throw new AppError("Ujian tidak sedang berjalan.", 409);
+  }
 
-  const now = getWIBDate();
+  const now = new Date();
   const updated = await prisma.exam.update({
     where: { id: examId },
     data: { phase: "ENDED", endedAt: now, endedById: actorId },
   });
-  await writeExamState(examId, {
-    phase: "ENDED",
-    startedAt: exam.startedAt?.toISOString() ?? null,
-  });
-
-  const { finalizeAttempt } = await import("./attempts");
-  const openAttempts = await prisma.examAttempt.findMany({
-    where: { examId, status: "IN_PROGRESS", submittedAt: null },
-    select: { id: true },
-  });
-  for (const attempt of openAttempts) {
-    await finalizeAttempt(attempt.id, "TIME_EXPIRED").catch((error) => {
-      console.error("Gagal menutup attempt", attempt.id, error);
-    });
-  }
-
+  await refreshExamCache(examId);
+  const closed = await closeOpenAttempts(examId);
   await writeAudit({
     userId: actorId,
-    action: "END_EXAM",
+    action: "ujian_diakhiri_lebih_awal",
     entityType: "exam",
     entityId: examId,
     ipAddress,
+    meta: { alasan: parsedReason.data, jumlahAttempt: closed, endedAt: now.toISOString() },
   });
   return updated;
+}
+
+export async function delayExamStart(examId: number, startsAtInput: string, reason: string, actorId: number, ipAddress?: string) {
+  const parsedReason = reasonSchema.safeParse(reason);
+  if (!parsedReason.success) throw new AppError(parsedReason.error.issues[0]?.message ?? "Alasan wajib diisi.", 400);
+  const exam = await prisma.exam.findUnique({ where: { id: examId, deletedAt: null } });
+  if (!exam) throw new AppError("Ujian tidak ditemukan.", 404);
+  const status = getExamStatus(asExamClock(exam), new Date());
+  if (status !== "terjadwal" && status !== "ruang_tunggu") {
+    throw new AppError("Mulai hanya dapat ditunda saat ujian masih terjadwal atau di ruang tunggu.", 409);
+  }
+  let startsAt: Date;
+  try {
+    startsAt = parseJakartaDateTime(startsAtInput);
+  } catch {
+    throw new AppError("Jam mulai baru tidak valid.", 400);
+  }
+  if (startsAt.getTime() <= Date.now()) throw new AppError("Jam mulai baru harus di depan jam server.", 400);
+  const delta = startsAt.getTime() - exam.startsAt.getTime();
+  const attendanceOpensAt = new Date(exam.attendanceOpensAt.getTime() + delta);
+  const endsAt = new Date(exam.endsAt.getTime() + delta);
+  const message = scheduleError({
+    attendanceOpensAt,
+    startsAt,
+    endsAt,
+    durationMinutes: exam.durationMinutes,
+    lateEntryMinutes: exam.lateEntryMinutes,
+  });
+  if (message) throw new AppError(message, 400);
+  const updated = await prisma.exam.update({
+    where: { id: examId },
+    data: { attendanceOpensAt, startsAt, endsAt },
+  });
+  await refreshExamCache(examId);
+  await writeAudit({
+    userId: actorId,
+    action: "ujian_ditunda",
+    entityType: "exam",
+    entityId: examId,
+    ipAddress,
+    meta: {
+      alasan: parsedReason.data,
+      before: {
+        attendanceOpensAt: exam.attendanceOpensAt.toISOString(),
+        startsAt: exam.startsAt.toISOString(),
+        endsAt: exam.endsAt.toISOString(),
+      },
+      after: {
+        attendanceOpensAt: attendanceOpensAt.toISOString(),
+        startsAt: startsAt.toISOString(),
+        endsAt: endsAt.toISOString(),
+      },
+    },
+  });
+  return updated;
+}
+
+export async function addTimeForAll(examId: number, minutes: number, reason: string, actorId: number, ipAddress?: string) {
+  const parsedReason = reasonSchema.safeParse(reason);
+  if (!parsedReason.success) throw new AppError(parsedReason.error.issues[0]?.message ?? "Alasan wajib diisi.", 400);
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > MAX_EXTRA_MINUTES) {
+    throw new AppError(`Tambahan waktu 1 sampai ${MAX_EXTRA_MINUTES} menit per aksi.`, 400);
+  }
+  const exam = await prisma.exam.findUnique({ where: { id: examId, deletedAt: null } });
+  if (!exam) throw new AppError("Ujian tidak ditemukan.", 404);
+  const running = await prisma.examAttempt.count({
+    where: { examId, status: "IN_PROGRESS", startedAt: { not: null } },
+  });
+  const status = getExamStatus(asExamClock(exam), new Date());
+  if (status !== "berlangsung" && running === 0) {
+    throw new AppError("Tambah waktu hanya untuk ujian yang sedang berlangsung.", 409);
+  }
+  const seconds = minutes * 60;
+  const endsAt = new Date(exam.endsAt.getTime() + seconds * 1000);
+  const attempts = await prisma.examAttempt.findMany({
+    where: { examId, status: "IN_PROGRESS", startedAt: { not: null } },
+    select: { id: true, userId: true, startedAt: true, extraSeconds: true },
+  });
+  await prisma.exam.update({ where: { id: examId }, data: { endsAt } });
+  const { writeAttemptExpires } = await import("./exam-state");
+  const { redis } = await import("./redis");
+  for (const attempt of attempts) {
+    if (!attempt.startedAt) continue;
+    const extraSeconds = attempt.extraSeconds + seconds;
+    const expiresAt = computeDeadline(attempt.startedAt, exam.durationMinutes, endsAt, extraSeconds);
+    await prisma.examAttempt.update({
+      where: { id: attempt.id },
+      data: { extraSeconds, expiresAt },
+    });
+    await writeAttemptExpires(examId, attempt.userId, expiresAt);
+    await redis.hset(`attempt:${attempt.id}:meta`, "expiresAt", expiresAt.toISOString());
+  }
+  await refreshExamCache(examId);
+  await writeAudit({
+    userId: actorId,
+    action: "waktu_ditambah",
+    entityType: "exam",
+    entityId: examId,
+    ipAddress,
+    meta: {
+      alasan: parsedReason.data,
+      cakupan: "semua",
+      menit: minutes,
+      detik: seconds,
+      jumlahAttempt: attempts.length,
+      endsAtSebelum: exam.endsAt.toISOString(),
+      endsAtSesudah: endsAt.toISOString(),
+    },
+  });
+  return { endsAt, updatedAttempts: attempts.length };
 }
 
 /**
@@ -400,10 +589,11 @@ export async function getExamParticipantCounts(examId: number) {
 export async function deleteExam(id: number, actorId: number, ipAddress?: string) {
   const exam = await prisma.exam.findUnique({ where: { id, deletedAt: null } });
   if (!exam) throw new AppError("Ujian tidak ditemukan.", 404);
-  if (exam.phase === "RUNNING") {
+  const scheduleStatus = getExamStatus(asExamClock(exam), new Date());
+  if (scheduleStatus === "berlangsung") {
     throw new AppError("Ujian yang sedang berjalan tidak dapat dihapus.", 409);
   }
-  await prisma.exam.update({ where: { id }, data: { deletedAt: getWIBDate() } });
+  await prisma.exam.update({ where: { id }, data: { deletedAt: new Date() } });
   await writeAudit({ userId: actorId, action: "DELETE_EXAM", entityType: "exam", entityId: id, ipAddress });
 }
 

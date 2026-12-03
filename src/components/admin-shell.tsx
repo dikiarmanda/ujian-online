@@ -9,7 +9,7 @@ import os from 'os';
 const links = [
   {
     href: "/admin",
-    label: "Ringkas",
+    label: "Dashboard",
     icon: <FontAwesomeIcon icon={Icon.Home} className="size-4" />,
   },
   {

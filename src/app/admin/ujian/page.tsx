@@ -1,7 +1,9 @@
 import { AdminShell } from "@/components/admin-shell";
+import { StatCard } from "@/components/stat-card";
 import { ExamForm } from "@/components/admin-forms";
 import { UjianPanel } from "@/components/ujian-panel";
 import { formatJakarta } from "@/lib/format";
+import { asExamClock, getExamStatus } from "@/lib/exam-schedule";
 import { listAvailableCompetitions } from "@/server/competitions";
 import { requirePageUser } from "@/server/current-user";
 import { prisma } from "@/server/db";
@@ -9,16 +11,6 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { Icon } from "@/lib/icons";
 
 export const dynamic = "force-dynamic";
-
-function StatCard({ label, value, hint }: { label: string; value: number; hint: string }) {
-  return (
-    <div className="rounded-xl border border-line/80 bg-paper p-4 shadow-sm">
-      <p className="text-[11px] font-semibold tracking-[0.08em] text-ink-muted uppercase">{label}</p>
-      <p className="mt-2 font-digits text-2xl font-semibold tracking-tight text-ink tabular-nums">{value}</p>
-      <p className="mt-1 text-xs leading-snug text-ink-muted">{hint}</p>
-    </div>
-  );
-}
 
 export default async function UjianPage() {
   const user = await requirePageUser(["ADMIN"]);
@@ -43,9 +35,10 @@ export default async function UjianPage() {
     competitionsError = error instanceof Error ? error.message : "Gagal memuat daftar lomba.";
   }
 
+  const now = new Date();
   const published = exams.filter((exam) => exam.status === "PUBLISHED").length;
   const draft = exams.filter((exam) => exam.status === "DRAFT").length;
-  const running = exams.filter((exam) => exam.phase === "RUNNING").length;
+  const running = exams.filter((exam) => getExamStatus(asExamClock(exam), now) === "berlangsung").length;
 
   return (
     <AdminShell name={user.name} current="/admin/ujian">
@@ -55,7 +48,7 @@ export default async function UjianPage() {
             <p className="text-sm text-ink-muted">Jadwal ujian & paket per jenjang</p>
             <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">Jadwal Ujian</h1>
             <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-ink-muted">
-              Buat ujian dari lomba OMBN, atur paket per jenjang, lalu juri memberi aba-aba mulai.
+              Buat ujian dari lomba OMBN. Ujian otomatis buka dan tutup sesuai jam. Mode manual tetap menunggu tombol Mulai.
             </p>
           </div>
           <a
@@ -84,7 +77,7 @@ export default async function UjianPage() {
             questionCount: exam._count.packages,
             sessionCount: exam._count.attempts,
             status: exam.status,
-            phase: exam.phase,
+            scheduleStatus: getExamStatus(asExamClock(exam), now),
             jenjangGroups: exam.jenjangGroups ? JSON.parse(exam.jenjangGroups) : [],
           }))}
         />
@@ -94,7 +87,7 @@ export default async function UjianPage() {
             <h2 className="text-lg font-semibold tracking-tight text-ink">Ujian baru</h2>
             <p className="mt-0.5 text-sm text-ink-muted">Pilih lomba, lalu tetapkan paket soal per kelompok jenjang.</p>
           </div>
-          <div className="max-w-2xl">
+          <div>
             <ExamForm
               competitions={competitions}
               competitionsError={competitionsError}

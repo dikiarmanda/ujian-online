@@ -8,8 +8,11 @@ import { patchJqueryCompat } from "@/lib/jquery-compat";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { Icon } from "@/lib/icons";
 import { DataTable } from "@/components/data-table";
+import { ExamScheduleBadge } from "@/components/exam-status";
 import "select2/dist/css/select2.min.css";
 import { formatJakarta } from "@/lib/format";
+import { entryDeadline, getExamStatus, SCHEDULE_STATUS_LABEL, scheduleError, type ExamScheduleStatus, type ScheduleMode } from "@/lib/exam-schedule";
+import { parseJakartaDateTime } from "@/lib/time";
 
 const SummernoteEditor = dynamic(() => import("./summernote-editor"), {
   ssr: false,
@@ -255,12 +258,12 @@ export function QuestionForm({
     initial?.options?.length
       ? initial.options
       : [
-          { label: "A", body: "", isCorrect: true },
-          { label: "B", body: "", isCorrect: false },
-          { label: "C", body: "", isCorrect: false },
-          { label: "D", body: "", isCorrect: false },
-          { label: "E", body: "", isCorrect: false },
-        ],
+        { label: "A", body: "", isCorrect: true },
+        { label: "B", body: "", isCorrect: false },
+        { label: "C", body: "", isCorrect: false },
+        { label: "D", body: "", isCorrect: false },
+        { label: "E", body: "", isCorrect: false },
+      ],
   );
   const [bodyHtml, setBodyHtml] = useState(initial?.body ?? "");
   const [answerKeyHtml, setAnswerKeyHtml] = useState(initial?.answerKey ?? "");
@@ -580,10 +583,14 @@ export function ExamForm({
     competitionLevel: string;
     attendanceOpensAt: string;
     startsAt: string;
+    endsAt: string;
     durationMinutes: number;
+    lateEntryMinutes: number | null;
+    scheduleMode: ScheduleMode;
     shuffleQuestions: boolean;
     shuffleOptions: boolean;
     calculatorMode: "TIDAK" | "DASAR" | "SCIENTIFIC";
+    requireSeb: boolean;
     status: string;
     packages: Record<string, number>;
   };
@@ -591,7 +598,13 @@ export function ExamForm({
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [competitionId, setCompetitionId] = useState<number | "">(initialData?.competitionId ?? "");
-  const [competitionLevel, setCompetitionLevel] = useState<string>(initialData?.competitionLevel ?? "KABUPATEN");
+  const [competitionLevel] = useState<string>(initialData?.competitionLevel ?? "KABUPATEN");
+  const [openAt, setOpenAt] = useState(initialData?.attendanceOpensAt ?? "");
+  const [startAt, setStartAt] = useState(initialData?.startsAt ?? "");
+  const [endAt, setEndAt] = useState(initialData?.endsAt ?? "");
+  const [duration, setDuration] = useState(String(initialData?.durationMinutes ?? 60));
+  const [lateEntry, setLateEntry] = useState(initialData ? (initialData.lateEntryMinutes == null ? "" : String(initialData.lateEntryMinutes)) : "10");
+  const [scheduleMode, setScheduleMode] = useState<ScheduleMode>(initialData?.scheduleMode ?? "OTOMATIS");
   const [isSimulation, setIsSimulation] = useState(initialData?.name?.startsWith("[SIMULASI]") ?? false);
   const formRef = useRef<HTMLFormElement>(null);
   const selected = competitions.find((row) => row.id === competitionId);
@@ -628,6 +641,8 @@ export function ExamForm({
       selects.forEach((el) => {
         const $el = $(el) as unknown as JQuerySelect2;
         if ($el.data("select2")) return;
+        // Hide original select to prevent duplicate dropdowns
+        el.style.display = "none";
         $el.select2({
           width: "100%",
           allowClear: true,
@@ -636,6 +651,7 @@ export function ExamForm({
             noResults: () => "Tidak ada hasil",
             searching: () => "Mencari…",
           },
+          dropdownParent: $(el).parent(),
         });
 
         // Handle select2 change event
@@ -782,14 +798,8 @@ export function ExamForm({
         let finalName: string;
 
         if (isEdit) {
-          // Edit mode: hanya ubah nama jika status simulasi berubah
-          if (isSimulation === wasSimulation) {
-            finalName = initialData?.name ?? competitionName;
-          } else if (isSimulation) {
-            finalName = `[SIMULASI] ${competitionName}`;
-          } else {
-            finalName = competitionName;
-          }
+          // Edit mode: nama diambil dari lomba yang dipilih saat ini
+          finalName = isSimulation ? `[SIMULASI] ${competitionName}` : competitionName;
         } else {
           // Create mode
           finalName = isSimulation ? `[SIMULASI] ${competitionName}` : competitionName;
@@ -802,10 +812,14 @@ export function ExamForm({
           competitionLevel: form.get("competitionLevel"),
           attendanceOpensAt: form.get("attendanceOpensAt"),
           startsAt: form.get("startsAt"),
+          endsAt: form.get("endsAt"),
           durationMinutes: Number(form.get("durationMinutes")),
+          lateEntryMinutes: String(form.get("lateEntryMinutes") ?? "").trim() === "" ? null : Number(form.get("lateEntryMinutes")),
+          scheduleMode: form.get("scheduleMode"),
           shuffleQuestions: form.get("shuffleQuestions") === "on",
           shuffleOptions: form.get("shuffleOptions") === "on",
           calculatorMode: form.get("calculatorMode"),
+          requireSeb: form.get("requireSeb") === "true",
           status: form.get("status"),
           packages: packageMap,
         };
@@ -822,57 +836,92 @@ export function ExamForm({
       }}>
       {competitionsError ? <p className="rounded-xl border border-dashed border-alert/40 bg-mark px-4 py-3 text-sm text-alert">{competitionsError}</p> : null}
 
-      {!isEdit ? (
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="exam-competition" className="text-sm font-semibold text-ink">
-            Lomba (OMBN)
-          </label>
-          <p className="text-xs text-ink-muted">Nama ujian diambil dari nama lomba. Satu lomba boleh punya beberapa ujian.</p>
-          <select id="exam-competition" name="competitionId" required defaultValue={competitionId === "" ? "" : String(competitionId)} className="js-select2 rounded-xl border border-line px-3 py-2.5 text-sm font-normal" data-placeholder="Pilih lomba…">
-            <option value="" disabled>
-              Pilih lomba…
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="exam-competition" className="text-sm font-semibold text-ink">
+          Lomba (OMBN)
+        </label>
+        <p className="text-xs text-ink-muted">Nama ujian diambil dari nama lomba. Satu lomba boleh punya beberapa ujian.</p>
+        <select id="exam-competition" name="competitionId" required defaultValue={competitionId === "" ? "" : String(competitionId)} className="js-select2 rounded-xl border border-line px-3 py-2.5 text-sm font-normal" data-placeholder="Pilih lomba…">
+          <option value="" disabled>
+            Pilih lomba…
+          </option>
+          {competitions.map((row) => (
+            <option key={row.id} value={row.id}>
+              {row.name} ({row.tingkat})
             </option>
-            {competitions.map((row) => (
-              <option key={row.id} value={row.id}>
-                {row.name} ({row.tingkat})
-              </option>
-            ))}
-          </select>
-        </div>
-      ) : null}
+          ))}
+        </select>
+      </div>
 
       <label className="flex items-center gap-2.5 rounded-xl bg-page/80 px-3 py-3 text-sm text-ink">
         <input type="checkbox" checked={isSimulation} onChange={(e) => setIsSimulation(e.target.checked)} className="size-4 accent-[var(--color-brand)]" />
         Simulasi (tambahkan "[SIMULASI]" di depan nama lomba)
       </label>
 
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor="exam-competition-level" className="text-sm font-semibold text-ink">
-          Tingkat Lomba
-        </label>
-        <p className="text-xs text-ink-muted">Tingkat lomba untuk pengelompokan dan pelaporan.</p>
-        <select id="exam-competition-level" name="competitionLevel" required defaultValue={competitionLevel} className="rounded-xl border border-line px-3 py-2.5 text-sm font-normal">
-          <option value="KABUPATEN">Kabupaten</option>
-          <option value="PROVINSI">Provinsi</option>
-          <option value="NASIONAL">Nasional</option>
-        </select>
-      </div>
-
       <div className="grid gap-5 sm:grid-cols-2">
-        <label className="flex flex-col gap-1.5 text-sm font-semibold text-ink sm:col-span-2">
-          Absensi dibuka
-          <input name="attendanceOpensAt" type="datetime-local" required defaultValue={initialData?.attendanceOpensAt} className="w-full rounded-xl border border-line px-3 py-2.5 font-normal" />
-        </label>
+        <div className="flex flex-col gap-1.5">
+          <span className="text-sm font-semibold text-ink">Tingkat Lomba</span>
+          <p className="text-xs text-ink-muted">Tingkat lomba untuk pengelompokan dan pelaporan.</p>
+          <div className="flex flex-row gap-2">
+            {(
+              [
+                ["KABUPATEN", "Kabupaten"],
+                ["PROVINSI", "Provinsi"],
+                ["NASIONAL", "Nasional"],
+              ] as const
+            ).map(([value, label]) => (
+              <label key={value} className="flex items-center gap-2.5 text-sm text-ink">
+                <input type="radio" name="competitionLevel" value={value} defaultChecked={competitionLevel === value} required className="size-4 accent-[var(--color-brand)]" />
+                <span className="font-semibold">{label}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid gap-5 sm:grid-cols-2">
+          <div className="flex flex-col gap-1.5 text-sm font-semibold text-ink sm:col-span-2">
+            <span>Mode jadwal</span>
+            <div className="flex flex-col flex-wrap gap-x-5 gap-y-2">
+              <label className="flex items-center gap-2.5 font-normal">
+                <input type="radio" name="scheduleMode" value="OTOMATIS" checked={scheduleMode === "OTOMATIS"} onChange={() => setScheduleMode("OTOMATIS")} required className="size-4 accent-[var(--color-brand)]" />
+                <span>
+                  <span className="font-semibold">Otomatis</span>
+                  <span className="ml-2 text-xs font-normal text-ink-muted">buka dan tutup sesuai jam</span>
+                </span>
+              </label>
+              <label className="flex items-center gap-2.5 font-normal">
+                <input type="radio" name="scheduleMode" value="MANUAL" checked={scheduleMode === "MANUAL"} onChange={() => setScheduleMode("MANUAL")} className="size-4 accent-[var(--color-brand)]" />
+                <span>
+                  <span className="font-semibold">Manual</span>
+                  <span className="ml-2 text-xs font-normal text-ink-muted">admin menekan Mulai, jam rencana tidak berubah</span>
+                </span>
+              </label>
+            </div>
+          </div>
+        </div>
         <label className="flex flex-col gap-1.5 text-sm font-semibold text-ink">
-          Jadwal mulai (rencana)
-          <input name="startsAt" type="datetime-local" required defaultValue={initialData?.startsAt} className="w-full rounded-xl border border-line px-3 py-2.5 font-normal" />
+          Absensi dibuka (WIB)
+          <input name="attendanceOpensAt" type="datetime-local" required value={openAt} onChange={(event) => setOpenAt(event.target.value)} className="w-full rounded-xl border border-line px-3 py-2.5 font-normal" />
         </label>
         <label className="flex flex-col gap-1.5 text-sm font-semibold text-ink">
           Durasi per peserta (menit)
-          <input name="durationMinutes" type="number" min={1} defaultValue={initialData?.durationMinutes ?? 120} required className="rounded-xl border border-line px-3 py-2.5 font-normal" />
+          <input name="durationMinutes" type="number" min={1} required value={duration} onChange={(event) => setDuration(event.target.value)} className="rounded-xl border border-line px-3 py-2.5 font-normal" />
         </label>
         <label className="flex flex-col gap-1.5 text-sm font-semibold text-ink">
-          Status awal
+          Jadwal mulai (WIB)
+          <input name="startsAt" type="datetime-local" required value={startAt} onChange={(event) => setStartAt(event.target.value)} className="w-full rounded-xl border border-line px-3 py-2.5 font-normal" />
+        </label>
+        <label className="flex flex-col gap-1.5 text-sm font-semibold text-ink">
+          Jam selesai ujian (WIB)
+          <input name="endsAt" type="datetime-local" required value={endAt} onChange={(event) => setEndAt(event.target.value)} className="w-full rounded-xl border border-line px-3 py-2.5 font-normal" />
+        </label>
+        <label className="flex flex-col gap-1.5 text-sm font-semibold text-ink">
+          Batas terlambat (menit)
+          <input name="lateEntryMinutes" type="number" min={0} value={lateEntry} onChange={(event) => setLateEntry(event.target.value)} placeholder="Kosong = sampai jam selesai" className="rounded-xl border border-line px-3 py-2.5 font-normal" />
+          <span className="text-xs font-normal text-ink-muted">Kosongkan bila peserta boleh masuk sampai jam selesai. Isi 10 untuk batas 10 menit setelah mulai.</span>
+        </label>
+        <label className="flex flex-col gap-1.5 text-sm font-semibold text-ink">
+          Status penerbitan
           <select name="status" defaultValue={initialData?.status ?? "DRAFT"} className="rounded-xl border border-line px-3 py-2.5 font-normal">
             <option value="DRAFT">Draf</option>
             <option value="PUBLISHED">Terbit</option>
@@ -880,6 +929,7 @@ export function ExamForm({
           </select>
         </label>
       </div>
+      <SchedulePreview openAt={openAt} startAt={startAt} endAt={endAt} duration={duration} lateEntry={lateEntry} scheduleMode={scheduleMode} />
 
       {groups.length > 0 ? (
         <div className="grid gap-4 rounded-xl border border-line/80 bg-page/60 p-4">
@@ -921,31 +971,54 @@ export function ExamForm({
         </div>
       </fieldset>
 
-      <div className="flex flex-col gap-1.5">
-        <label className="text-sm font-semibold text-ink">Mode Kalkulator</label>
-        <p className="text-xs text-ink-muted">Kalkulator yang tersedia untuk peserta saat mengerjakan ujian.</p>
-        <div className="flex flex-col gap-2">
-          <label className="flex items-start gap-2.5 text-sm text-ink">
-            <input type="radio" name="calculatorMode" value="TIDAK" defaultChecked={isEdit ? initialData?.calculatorMode === "TIDAK" : true} className="mt-0.5 size-4 accent-[var(--color-brand)]" />
-            <div>
-              <span className="font-semibold">Tidak ada</span>
-              <span className="ml-2 text-xs text-ink-muted">(default)</span>
-            </div>
-          </label>
-          <label className="flex items-start gap-2.5 text-sm text-ink">
-            <input type="radio" name="calculatorMode" value="DASAR" defaultChecked={isEdit ? initialData?.calculatorMode === "DASAR" : false} className="mt-0.5 size-4 accent-[var(--color-brand)]" />
-            <div>
-              <span className="font-semibold">Dasar</span>
-              <span className="ml-2 text-xs text-ink-muted">angka, +, -, ×, ÷, %, √, x², 1/x</span>
-            </div>
-          </label>
-          <label className="flex items-start gap-2.5 text-sm text-ink">
-            <input type="radio" name="calculatorMode" value="SCIENTIFIC" defaultChecked={isEdit ? initialData?.calculatorMode === "SCIENTIFIC" : false} className="mt-0.5 size-4 accent-[var(--color-brand)]" />
-            <div>
-              <span className="font-semibold">Scientific</span>
-              <span className="ml-2 text-xs text-ink-muted">semua dasar + trigonometri, logaritma, pangkat, faktorial, konstanta</span>
-            </div>
-          </label>
+      <div className="grid gap-5 sm:grid-cols-2">
+        <div className="flex flex-col gap-1.5">
+          <label className="text-sm font-semibold text-ink">Mode Kalkulator</label>
+          <p className="text-xs text-ink-muted">Kalkulator yang tersedia untuk peserta saat mengerjakan ujian.</p>
+          <div className="flex flex-col gap-2">
+            <label className="flex items-start gap-2.5 text-sm text-ink">
+              <input type="radio" name="calculatorMode" value="TIDAK" defaultChecked={isEdit ? initialData?.calculatorMode === "TIDAK" : true} className="mt-0.5 size-4 accent-[var(--color-brand)]" />
+              <div>
+                <span className="font-semibold">Tidak ada</span>
+                <span className="ml-2 text-xs text-ink-muted">(default)</span>
+              </div>
+            </label>
+            <label className="flex items-start gap-2.5 text-sm text-ink">
+              <input type="radio" name="calculatorMode" value="DASAR" defaultChecked={isEdit ? initialData?.calculatorMode === "DASAR" : false} className="mt-0.5 size-4 accent-[var(--color-brand)]" />
+              <div>
+                <span className="font-semibold">Dasar</span>
+                <span className="ml-2 text-xs text-ink-muted">angka, +, -, ×, ÷, %, √, x², 1/x</span>
+              </div>
+            </label>
+            <label className="flex items-start gap-2.5 text-sm text-ink">
+              <input type="radio" name="calculatorMode" value="SCIENTIFIC" defaultChecked={isEdit ? initialData?.calculatorMode === "SCIENTIFIC" : false} className="mt-0.5 size-4 accent-[var(--color-brand)]" />
+              <div>
+                <span className="font-semibold">Scientific</span>
+                <span className="ml-2 text-xs text-ink-muted">semua dasar + trigonometri, logaritma, pangkat, faktorial, konstanta</span>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <label className="text-sm font-semibold text-ink">Safe Exam Browser</label>
+          <p className="text-xs text-ink-muted">Persyaratan penggunaan Safe Exam Browser untuk mengikuti ujian.</p>
+          <div className="flex flex-col gap-2">
+            <label className="flex items-start gap-2.5 text-sm text-ink">
+              <input type="radio" name="requireSeb" value="true" defaultChecked={isEdit ? initialData?.requireSeb === true : true} className="mt-0.5 size-4 accent-[var(--color-brand)]" />
+              <div>
+                <span className="font-semibold">Wajib</span>
+                <span className="ml-2 text-xs text-ink-muted">(default)</span>
+              </div>
+            </label>
+            <label className="flex items-start gap-2.5 text-sm text-ink">
+              <input type="radio" name="requireSeb" value="false" defaultChecked={isEdit ? initialData?.requireSeb === false : false} className="mt-0.5 size-4 accent-[var(--color-brand)]" />
+              <div>
+                <span className="font-semibold">Opsional</span>
+                <span className="ml-2 text-xs text-ink-muted">peserta bisa menggunakan browser biasa</span>
+              </div>
+            </label>
+          </div>
         </div>
       </div>
 
@@ -969,67 +1042,150 @@ type QuestionPick = {
   updatedAt: Date;
 };
 
-export function ExamControlButtons({ examId, phase, status, startsAt }: { examId: number; phase: "NOT_STARTED" | "RUNNING" | "ENDED"; status: string; startsAt: Date }) {
+function SchedulePreview({ openAt, startAt, endAt, duration, lateEntry, scheduleMode }: { openAt: string; startAt: string; endAt: string; duration: string; lateEntry: string; scheduleMode: ScheduleMode }) {
+  const view = useMemo(() => {
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(openAt) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(startAt) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(endAt)) {
+      return { error: "Lengkapi absensi, mulai, dan selesai untuk melihat pratinjau.", line: "" };
+    }
+    const attendanceOpensAt = parseJakartaDateTime(openAt);
+    const startsAt = parseJakartaDateTime(startAt);
+    const endsAt = parseJakartaDateTime(endAt);
+    const durationMinutes = Number(duration);
+    const lateEntryMinutes = lateEntry.trim() === "" ? null : Number(lateEntry);
+    const error = scheduleError({ attendanceOpensAt, startsAt, endsAt, durationMinutes, lateEntryMinutes });
+    if (error) return { error, line: "" };
+    const masuk = entryDeadline({ scheduleMode, startsAt, endsAt, lateEntryMinutes, startedAt: null });
+    const batasMasuk = scheduleMode === "MANUAL" ? (lateEntryMinutes == null ? "sampai jam selesai, dihitung setelah tombol Mulai" : `${lateEntryMinutes} menit setelah tombol Mulai, tidak melewati jam selesai`) : lateEntryMinutes == null ? "sampai jam selesai" : `${formatJakarta(masuk)} WIB`;
+    const status = getExamStatus(
+      {
+        status: "PUBLISHED",
+        scheduleMode,
+        phase: "NOT_STARTED",
+        attendanceOpensAt,
+        startsAt,
+        endsAt,
+        durationMinutes,
+        lateEntryMinutes,
+        startedAt: null,
+        endedAt: null,
+      },
+      new Date(),
+    );
+    return {
+      error: "",
+      line: `Jam tutup ${formatJakarta(endsAt)} WIB. Batas masuk ${batasMasuk}. Paling lambat selesai ${formatJakarta(endsAt)} WIB. Jika diterbitkan sekarang: ${SCHEDULE_STATUS_LABEL[status]}.`,
+    };
+  }, [duration, endAt, lateEntry, openAt, scheduleMode, startAt]);
+  return <p className={`rounded-xl px-3 py-3 text-sm ${view.error ? "bg-mark text-alert" : "bg-page text-ink-muted"}`}>{view.error || view.line}</p>;
+}
+
+function pesanGalatJadwal(cause: unknown): string {
+  const raw = cause instanceof Error ? cause.message.trim() : "";
+  if (!raw) return "Gagal menyimpan.";
+  const dikenal: Record<string, string> = {
+    "Failed to fetch": "Server tidak dapat dihubungi. Periksa koneksi lalu coba lagi.",
+    "NetworkError when attempting to fetch resource.": "Server tidak dapat dihubungi. Periksa koneksi lalu coba lagi.",
+    "Load failed": "Server tidak dapat dihubungi. Periksa koneksi lalu coba lagi.",
+    "Too small: expected string to have >=1 characters": "Isi jam mulai yang baru.",
+    "Too small: expected string to have >=5 characters": "Alasan minimal 5 karakter.",
+    "Too big: expected string to have <=500 characters": "Alasan maksimal 500 karakter.",
+    "Too small: expected number to be >=1": "Tambahan waktu minimal 1 menit.",
+    "Too big: expected number to be <=60": "Tambahan waktu maksimal 60 menit.",
+    "Invalid input: expected int, received number": "Menit harus bilangan bulat.",
+    "Invalid input: expected number, received string": "Menit harus berupa angka.",
+    "Invalid discriminator value. Expected 'tunda' | 'tambah' | 'akhiri'": "Tindakan tidak dikenali.",
+  };
+  return dikenal[raw] ?? raw;
+}
+
+export function ExamControlButtons({ examId, publishStatus, scheduleStatus, scheduleMode, startsAtLocal }: { examId: number; publishStatus: string; scheduleStatus: ExamScheduleStatus; scheduleMode: ScheduleMode; startsAtLocal: string }) {
   const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState<"start" | "end" | "sync" | null>(null);
-  const canControl = status === "PUBLISHED";
-  const canStart = phase === "NOT_STARTED";
+  const [pending, setPending] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
+  const [nextStart, setNextStart] = useState(startsAtLocal);
+  const [minutes, setMinutes] = useState(10);
+  const published = publishStatus === "PUBLISHED";
+  const canDelay = published && (scheduleStatus === "terjadwal" || scheduleStatus === "ruang_tunggu");
+  const canStart = published && scheduleMode === "MANUAL" && canDelay;
+  const canAdd = published && scheduleStatus === "berlangsung";
+  const canEnd = published && (scheduleStatus === "berlangsung" || scheduleStatus === "ruang_tunggu");
+
+  function run(name: string, work: () => Promise<unknown>) {
+    setPending(name);
+    setError(null);
+    void work()
+      .then(() => window.location.reload())
+      .catch((cause: unknown) => {
+        setError(pesanGalatJadwal(cause));
+        setPending(null);
+      });
+  }
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
+      <p className="flex flex-wrap items-center gap-2 text-sm text-ink-muted">
+        <span>Status jadwal</span>
+        <ExamScheduleBadge status={scheduleStatus} />
+        <span>{scheduleMode === "MANUAL" ? "Mode manual, tombol Mulai tidak mengubah jam rencana." : "Mode otomatis, buka dan tutup mengikuti jam server."}</span>
+      </p>
+      <label className="flex flex-col gap-1.5 text-sm font-semibold text-ink">
+        Alasan override
+        <input value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Wajib untuk tunda, tambah waktu, dan akhiri" className="rounded-xl border border-line px-3 py-2.5 font-normal" />
+      </label>
       <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          disabled={!canControl || !canStart || pending !== null}
-          className="inline-flex min-h-11 items-center justify-center rounded-xl bg-brand px-5 text-sm font-semibold text-white shadow-sm transition hover:brightness-110 disabled:opacity-50"
-          onClick={() => {
-            if (!window.confirm("Mulai ujian sekarang? Peserta di ruang tunggu akan diarahkan mengerjakan.")) return;
-            setPending("start");
-            setError(null);
-            void api(`/api/admin/exams/${examId}/start`, { body: {} })
-              .then(() => window.location.reload())
-              .catch((cause: unknown) => {
-                setError(cause instanceof Error ? cause.message : "Gagal memulai ujian.");
-                setPending(null);
-              });
-          }}>
-          <FontAwesomeIcon icon={Icon.Play} className="size-4 mr-2" />
-          {pending === "start" ? "Memulai…" : "MULAI"}
+        {scheduleMode === "MANUAL" ? (
+          <button
+            type="button"
+            disabled={!canStart || pending !== null}
+            className="inline-flex min-h-11 items-center justify-center rounded-xl bg-brand px-5 text-sm font-semibold text-white shadow-sm transition hover:brightness-110 disabled:opacity-50"
+            onClick={() => {
+              if (!window.confirm("Mulai ujian manual sekarang? Jam rencana tidak diubah.")) return;
+              run("start", () => api(`/api/admin/exams/${examId}/start`, { body: {} }));
+            }}>
+            <FontAwesomeIcon icon={Icon.Play} className="size-4 mr-2" />
+            {pending === "start" ? "Memulai…" : "Mulai manual"}
+          </button>
+        ) : null}
+        <button type="button" disabled={pending !== null} className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line bg-paper px-5 text-sm font-semibold text-ink transition hover:border-brand disabled:opacity-50" onClick={() => run("sync", () => api(`/api/admin/exams/${examId}/sync-name`, { body: {} }))}>
+          <FontAwesomeIcon icon={Icon.ArrowsRotate} className="size-4 mr-2" />
+          {pending === "sync" ? "Menyinkron…" : "Sinkron ulang nama ujian"}
         </button>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="rounded-xl border border-line/80 p-3">
+          <p className="text-sm font-semibold text-ink">Tunda mulai</p>
+          <input type="datetime-local" value={nextStart} onChange={(event) => setNextStart(event.target.value)} disabled={!canDelay} className="mt-2 w-full rounded-xl border border-line px-3 py-2 font-normal disabled:opacity-50" />
+          <button type="button" disabled={!canDelay || pending !== null} className="mt-2 text-sm font-semibold text-brand disabled:opacity-50" onClick={() => run("tunda", () => api(`/api/admin/exams/${examId}/override`, { body: { action: "tunda", startsAt: nextStart, reason } }))}>
+            {pending === "tunda" ? "Menunda…" : "Geser jadwal"}
+          </button>
+        </div>
+
+        <div className="rounded-xl border border-line/80 p-3">
+          <p className="text-sm font-semibold text-ink">Tambah waktu semua peserta</p>
+          <input type="number" min={1} max={60} value={minutes} onChange={(event) => setMinutes(Number(event.target.value))} disabled={!canAdd} className="mt-2 w-28 rounded-xl border border-line px-3 py-2 font-normal disabled:opacity-50" />
+          <button
+            type="button"
+            disabled={!canAdd || pending !== null}
+            className="mt-2 block text-sm font-semibold text-brand disabled:opacity-50"
+            onClick={() => {
+              if (!window.confirm(`Tambah ${minutes} menit untuk semua peserta yang masih mengerjakan?`)) return;
+              run("tambah", () => api(`/api/admin/exams/${examId}/override`, { body: { action: "tambah", minutes, reason } }));
+            }}>
+            {pending === "tambah" ? "Menambah…" : "Tambah waktu"}
+          </button>
+        </div>
+
         <button
           type="button"
-          disabled={!canControl || phase !== "RUNNING" || pending !== null}
-          className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line bg-paper px-5 text-sm font-semibold text-ink transition hover:border-brand disabled:opacity-50"
+          disabled={!canEnd || pending !== null}
+          className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line bg-red-500 px-5  text-sm font-semibold text-white disabled:opacity-50"
           onClick={() => {
-            if (!window.confirm("Akhiri ujian sekarang? Semua pengerjaan terbuka akan ditutup.")) return;
-            setPending("end");
-            setError(null);
-            void api(`/api/admin/exams/${examId}/end`, { body: {} })
-              .then(() => window.location.reload())
-              .catch((cause: unknown) => {
-                setError(cause instanceof Error ? cause.message : "Gagal mengakhiri ujian.");
-                setPending(null);
-              });
+            if (!window.confirm("Akhiri ujian lebih awal? Semua pengerjaan yang masih berjalan akan ditutup.")) return;
+            run("akhiri", () => api(`/api/admin/exams/${examId}/override`, { body: { action: "akhiri", reason } }));
           }}>
           <FontAwesomeIcon icon={Icon.Stop} className="size-4 mr-2" />
-          {pending === "end" ? "Menutup…" : "SELESAI"}
-        </button>
-        <button
-          type="button"
-          disabled={pending !== null}
-          className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line bg-paper px-5 text-sm font-semibold text-ink transition hover:border-brand disabled:opacity-50"
-          onClick={() => {
-            setPending("sync");
-            setError(null);
-            void api<{ name: string }>(`/api/admin/exams/${examId}/sync-name`, { body: {} })
-              .then(() => window.location.reload())
-              .catch((cause: unknown) => {
-                setError(cause instanceof Error ? cause.message : "Gagal sinkron nama.");
-                setPending(null);
-              });
-          }}>
-          <FontAwesomeIcon icon={Icon.ArrowsRotate} className="size-4 mr-2" />
-          {pending === "sync" ? "Menyinkron…" : "Sinkron ulang nama"}
+          {pending === "akhiri" ? "Menutup…" : "Akhiri lebih awal"}
         </button>
       </div>
       <ErrorText error={error} />
@@ -1712,12 +1868,22 @@ export function ExtraTimeForm({ attemptId }: { attemptId: number }) {
       onSubmit={(event) => {
         event.preventDefault();
         const form = new FormData(event.currentTarget);
-        void api("/api/admin/waktu", { body: { attemptId, minutes: Number(form.get("minutes")) } })
+        void api("/api/admin/waktu", {
+          body: { attemptId, minutes: Number(form.get("minutes")), reason: String(form.get("reason") ?? "") },
+        })
           .then(() => window.location.reload())
           .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Gagal menambah waktu."));
       }}>
-      <input name="minutes" type="number" min={1} max={180} defaultValue={10} className="w-20 rounded-sm border border-line-strong px-2 py-1" />
-      <button type="submit" className="text-sm text-brand">
+      <input name="minutes" type="number" min={1} max={60} defaultValue={10} className="w-20 rounded-sm border border-line-strong px-2 py-1" />
+      <input name="reason" required minLength={5} placeholder="Alasan" className="w-40 rounded-sm border border-line-strong px-2 py-1" />
+      <button
+        type="submit"
+        className="text-sm text-brand"
+        onClick={(event) => {
+          const form = event.currentTarget.form;
+          const minutes = Number(new FormData(form ?? undefined).get("minutes"));
+          if (!window.confirm(`Tambah ${minutes} menit untuk peserta ini?`)) event.preventDefault();
+        }}>
         Tambah menit
       </button>
       <ErrorText error={error} />

@@ -1,8 +1,8 @@
 "use client";
 
 import { useMemo } from "react";
-import { ResetSessionButton } from "@/components/admin-forms";
-import { PaginatedDataTable } from "@/components/data-table";
+import Link from "next/link";
+import { DataTable } from "@/components/data-table";
 
 export type PesertaRow = {
   id: number;
@@ -20,8 +20,8 @@ function initials(name: string) {
   return `${parts[0]![0] ?? ""}${parts[1]![0] ?? ""}`.toUpperCase();
 }
 
-export function PesertaPanel({ users }: { users: PesertaRow[] }) {
-  const headers = ["Peserta", "Identitas", "Kelompok", "NISN", "Sesi"];
+export function PesertaPanel({ users, latestAttempts }: { users: PesertaRow[]; latestAttempts: Record<number, number> }) {
+  const headers = ["Nama", "Nomor Peserta", "Sekolah", "NISN", "Aksi"];
 
   const rows = useMemo(() => {
     return users.map((user) => [
@@ -38,10 +38,16 @@ export function PesertaPanel({ users }: { users: PesertaRow[] }) {
       user.groupName || "—",
       <span className="font-digits text-ink-muted tabular-nums">{user.nisn || "—"}</span>,
       <div className="flex justify-end">
-        <ResetSessionButton userId={user.id} />
+        {latestAttempts[user.id] ? (
+          <Link href={`/admin/laporan/peserta/${latestAttempts[user.id]}`} className="text-sm text-brand hover:underline">
+            Detail
+          </Link>
+        ) : (
+          <span className="text-sm text-ink-muted">—</span>
+        )}
       </div>,
     ]);
-  }, [users]);
+  }, [users, latestAttempts]);
 
   return (
     <section className="overflow-hidden rounded-xl border border-line/80 bg-paper p-4 shadow-sm sm:p-5">
@@ -58,7 +64,7 @@ export function PesertaPanel({ users }: { users: PesertaRow[] }) {
           </p>
         </div>
       ) : (
-        <PaginatedDataTable headers={headers} rows={rows} searchPlaceholder="Cari nama, nomor, atau kelompok" />
+        <DataTable headers={headers} rows={rows} searchPlaceholder="Cari nama, nomor, atau kelompok" />
       )}
     </section>
   );

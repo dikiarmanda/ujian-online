@@ -70,7 +70,7 @@ export function LaporanPanel({ sessions }: { sessions: LaporanSessionRow[] }) {
         <span key={`status-${session.id}`} className={`inline-flex rounded-md px-2 py-1 text-xs font-semibold ${meta.className}`}>
           {meta.label}
         </span>,
-        <div key={`name-${session.id}`} className="min-w-0">
+        <div key={`name-${session.id}`} className="max-w-sm">
           <Link href={`/admin/laporan/${session.id}`} className="font-semibold text-ink hover:text-brand block truncate">
             {session.examName} {session.jenjangGroups ? `(${JSON.parse(session.jenjangGroups).join(", ")})` : ""}
           </Link>

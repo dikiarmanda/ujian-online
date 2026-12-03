@@ -1,29 +1,15 @@
 import { Prisma } from "@/generated/prisma/client";
+import { asExamClock, entryDeadline, getExamStatus, isAnswerAccepted, MAX_EXTRA_MINUTES } from "@/lib/exam-schedule";
 import type { JenjangGroup } from "@/lib/jenjang";
 import { writeAudit } from "./audit";
 import { prisma } from "./db";
 import { AppError } from "./errors";
 import { computeDeadline, parseStoredInstant, scoreObjectiveAnswer, type AnswerSnapshot } from "./exam-rules";
-import { readAttemptExpires, readExamState, writeAttemptExpires } from "./exam-state";
+import { clockFromCache, readAttemptExpires, readExamState, writeAttemptExpires } from "./exam-state";
 import { logEvent, logWarn } from "./logger";
-import { packageCacheKey } from "./packages";
+import { packageCacheKey, prefetchExamPackages } from "./packages";
 import { redis } from "./redis";
 import { sanitizeRichText } from "./rich-text";
-
-function getWIBDate(): Date {
-  // Server sudah set TZ=Asia/Jakarta, jadi Date.now() sudah WIB
-  return new Date();
-}
-
-function toWIBString(date: Date): string {
-  // Server sudah WIB,toISOString() akan konversi ke UTC dengan benar
-  return date.toISOString();
-}
-
-function toIsoString(date: Date): string {
-  // Untuk response ke frontend, gunakan ISO string
-  return date.toISOString();
-}
 
 export type PublicOption = { id: number; label: string; body: string; imagePath: string | null };
 export type PublicQuestion = {
@@ -133,9 +119,12 @@ export async function attend(
 ) {
   const exam = await prisma.exam.findUnique({ where: { id: examId, deletedAt: null } });
   if (!exam || exam.status !== "PUBLISHED") throw new AppError("Ujian tidak ditemukan.", 404);
-  if (exam.phase === "ENDED") throw new AppError("Ujian sudah ditutup.", 409);
-  const now = getWIBDate();
-  if (now < exam.attendanceOpensAt) throw new AppError("Absensi belum dibuka.", 409);
+  const now = new Date();
+  const scheduleStatus = getExamStatus(asExamClock(exam), now);
+  if (scheduleStatus === "selesai") throw new AppError("Ujian sudah ditutup.", 409);
+  if (scheduleStatus !== "ruang_tunggu" && scheduleStatus !== "berlangsung") {
+    throw new AppError("Absensi belum dibuka.", 409);
+  }
 
   const examPack = await resolveExamPackage(examId, jenjangGroup);
   await prisma.examAttempt.upsert({
@@ -167,12 +156,58 @@ export async function startAttempt(examId: number, userId: number, jenjangGroup:
     throw new AppError("Ujian tidak ditemukan.", 404);
   }
 
-  const now = getWIBDate();
+  const now = new Date();
+  const scheduleStatus = getExamStatus(asExamClock(exam), now);
 
   let existing = await prisma.examAttempt.findUnique({ where: { examId_userId: { examId, userId } } });
   let examPack;
+  if (existing?.startedAt && existing.expiresAt) {
+    if (existing.status !== "IN_PROGRESS") {
+      logWarn("ujian_akses_ditolak", { userId, ujianId: examId, ip: ipAddress, alasan: "sudah dikirim", sesiId: existing.id });
+      throw new AppError("Ujian ini sudah dikirim.", 409);
+    }
+    if (exam.endedAt || !isAnswerAccepted(existing.expiresAt, now)) {
+      await finalizeAttempt(existing.id, "TIME_EXPIRED", userId, ipAddress, exam.endedAt ? "ujian_diakhiri" : "lapis_1");
+      logWarn("ujian_akses_ditolak", { userId, ujianId: examId, ip: ipAddress, alasan: "waktu habis", sesiId: existing.id });
+      throw new AppError("Waktu ujian sudah habis. Jawaban tidak dapat diubah.", 409);
+    }
+    await writeAttemptExpires(examId, userId, existing.expiresAt);
+    logEvent("ujian_lanjut", {
+      userId,
+      ujianId: examId,
+      sesiId: existing.id,
+      ip: ipAddress,
+      sisaWaktuDetik: Math.max(0, Math.floor((existing.expiresAt.getTime() - now.getTime()) / 1000)),
+      penyebab: "resume",
+    });
+    return existing.id;
+  }
+
+  if (existing && existing.status !== "IN_PROGRESS") {
+    throw new AppError("Ujian ini sudah dikirim.", 409);
+  }
+  if (scheduleStatus !== "berlangsung") {
+    throw new AppError(
+      scheduleStatus === "ruang_tunggu" ? "Ujian belum dimulai. Tetap di ruang tunggu." : "Ujian belum dapat dimulai.",
+      409,
+    );
+  }
+  const deadline = entryDeadline(exam);
+  if (now.getTime() > deadline.getTime()) {
+    const selisihDetik = Math.floor((now.getTime() - deadline.getTime()) / 1000);
+    logEvent("masuk_ditolak_terlambat", { userId, ujianId: examId, ip: ipAddress, selisihDetik });
+    await writeAudit({
+      userId,
+      action: "masuk_ditolak_terlambat",
+      entityType: "exam",
+      entityId: examId,
+      ipAddress,
+      meta: { selisihDetik },
+    });
+    throw new AppError("Batas keterlambatan sudah lewat. Anda tidak dapat memulai ujian ini.", 409);
+  }
+
   if (!existing?.attendedAt) {
-    // Auto-attend if not yet attended
     examPack = await resolveExamPackage(examId, jenjangGroup);
     existing = await prisma.examAttempt.upsert({
       where: { examId_userId: { examId, userId } },
@@ -194,28 +229,7 @@ export async function startAttempt(examId: number, userId: number, jenjangGroup:
     await writeAudit({ userId, action: "ATTEND", entityType: "exam", entityId: examId, ipAddress, meta: { auto: true, userAgent: "auto-attend" } });
   }
 
-  if (existing.startedAt && existing.expiresAt) {
-    if (existing.status !== "IN_PROGRESS") {
-      logWarn("ujian_akses_ditolak", { userId, ujianId: examId, ip: ipAddress, alasan: "sudah dikirim", sesiId: existing.id });
-      throw new AppError("Ujian ini sudah dikirim.", 409);
-    }
-    if (existing.expiresAt <= now) {
-      await finalizeAttempt(existing.id, "TIME_EXPIRED", userId, ipAddress);
-      logWarn("ujian_akses_ditolak", { userId, ujianId: examId, ip: ipAddress, alasan: "waktu habis", sesiId: existing.id });
-      throw new AppError("Waktu ujian sudah habis. Jawaban tidak dapat diubah.", 409);
-    }
-    await writeAttemptExpires(examId, userId, existing.expiresAt);
-    logEvent("ujian_lanjut", {
-      userId,
-      ujianId: examId,
-      sesiId: existing.id,
-      ip: ipAddress,
-      sisaWaktuDetik: Math.max(0, Math.floor((existing.expiresAt.getTime() - now.getTime()) / 1000)),
-      penyebab: "resume",
-    });
-    return existing.id;
-  }
-
+  if (!existing) throw new AppError("Gagal memulai pengerjaan.", 500);
   if (!examPack) {
     examPack = await resolveExamPackage(examId, jenjangGroup);
   }
@@ -226,7 +240,7 @@ export async function startAttempt(examId: number, userId: number, jenjangGroup:
     const ids = item.question.options.map((option) => option.id);
     optionOrder[String(item.questionId)] = exam.shuffleOptions ? shuffle(ids) : ids;
   }
-  const expiresAt = computeDeadline(now, exam.durationMinutes, null, existing.extraSeconds);
+  const expiresAt = computeDeadline(now, exam.durationMinutes, exam.endsAt, existing.extraSeconds);
 
   // Idempotent: only set startedAt if still null
   const updated = await prisma.examAttempt.updateMany({
@@ -275,18 +289,13 @@ export async function getAttemptState(attemptId: number, userId: number) {
   if (!attempt || attempt.userId !== userId) throw new AppError("Pengerjaan tidak ditemukan.", 404);
   if (!attempt.startedAt || !attempt.expiresAt) throw new AppError("Pengerjaan belum dimulai.", 409);
 
-  const state = await readExamState(attempt.examId);
-  if (state?.phase !== "RUNNING" && attempt.status === "IN_PROGRESS") {
-    // Soft check: if ended, force finalize
-    if (state?.phase === "ENDED") {
-      await finalizeAttempt(attemptId, "TIME_EXPIRED", userId);
+  const now = new Date();
+  if (attempt.status === "IN_PROGRESS" && attempt.expiresAt) {
+    const penyebab = attempt.exam.endedAt ? "ujian_diakhiri" : null;
+    if (penyebab || !isAnswerAccepted(attempt.expiresAt, now)) {
+      await finalizeAttempt(attemptId, "TIME_EXPIRED", userId, undefined, penyebab ?? "lapis_1");
       attempt.status = "TIME_EXPIRED";
     }
-  }
-  const now = getWIBDate();
-  if (attempt.status === "IN_PROGRESS" && attempt.expiresAt.getTime() <= now.getTime()) {
-    await finalizeAttempt(attemptId, "TIME_EXPIRED", userId);
-    attempt.status = "TIME_EXPIRED";
   }
 
   const examPack = await prisma.examPackage.findUnique({
@@ -325,10 +334,10 @@ export async function getAttemptState(attemptId: number, userId: number) {
     examName: attempt.exam.name,
     calculatorMode: attempt.exam.calculatorMode,
     status: attempt.status,
-    serverNow: toIsoString(getWIBDate()),
-    serverTime: toIsoString(getWIBDate()),
-    expiresAt: toIsoString(attempt.expiresAt),
-    deadlineAt: toIsoString(attempt.expiresAt),
+    serverNow: new Date().toISOString(),
+    serverTime: new Date().toISOString(),
+    expiresAt: attempt.expiresAt.toISOString(),
+    deadlineAt: attempt.expiresAt.toISOString(),
     lastQuestionIndex: Number(meta.lastQuestionIndex ?? attempt.lastQuestionIndex ?? 0),
     questions,
     answers,
@@ -413,12 +422,18 @@ export async function saveAnswer(
   }
 
   // Cek waktu expired - gunakan attempt.expiresAt langsung jika cache kosong
-  const now = getWIBDate();
+  const now = new Date();
   const cachedExpires = await readAttemptExpires(attempt.examId, userId);
   const effectiveExpires = cachedExpires ?? attempt.expiresAt;
 
-  if (!effectiveExpires || now > effectiveExpires) {
-    await finalizeAttempt(attemptId, "TIME_EXPIRED", userId);
+  if (attempt.exam.endedAt || !effectiveExpires || !isAnswerAccepted(effectiveExpires, now)) {
+    await finalizeAttempt(
+      attemptId,
+      "TIME_EXPIRED",
+      userId,
+      undefined,
+      attempt.exam.endedAt ? "ujian_diakhiri" : "lapis_1",
+    );
     throw new AppError("Waktu ujian sudah habis. Jawaban tidak dapat diubah.", 409);
   }
   const order = (attempt.questionOrder as number[]) ?? [];
@@ -447,7 +462,7 @@ export async function saveAnswer(
     essayText: input.essayText,
     shortAnswerText: input.shortAnswerText,
     isDoubtful: input.isDoubtful,
-    answeredAt: toWIBString(getWIBDate()),
+    answeredAt: new Date().toISOString(),
   };
   await redis.hset(answersKey(attemptId), String(input.questionId), JSON.stringify(payload));
   await redis.hset(metaKey(attemptId), "lastQuestionIndex", String(input.lastQuestionIndex));
@@ -460,6 +475,7 @@ export async function finalizeAttempt(
   reason: "SUBMITTED" | "TIME_EXPIRED",
   userId?: number,
   ipAddress?: string,
+  penyebab?: "manual" | "lapis_1" | "penyapu" | "ujian_diakhiri",
 ) {
   const attempt = await prisma.examAttempt.findUnique({
     where: { id: attemptId },
@@ -474,11 +490,19 @@ export async function finalizeAttempt(
   if (!attempt) throw new AppError("Pengerjaan tidak ditemukan.", 404);
   if (userId && attempt.userId !== userId) throw new AppError("Pengerjaan tidak ditemukan.", 404);
   if (attempt.status !== "IN_PROGRESS") return;
+  const claimed = await prisma.examAttempt.updateMany({
+    where: { id: attemptId, status: "IN_PROGRESS" },
+    data: { status: reason === "SUBMITTED" ? "SUBMITTED" : "TIME_EXPIRED" },
+  });
+  console.log("[FINALIZE_ATTEMPT] First status update for attempt", attemptId, "claimed:", claimed.count, "reason:", reason);
+  if (claimed.count === 0) return;
   const expiresAt = attempt.expiresAt ?? new Date(0);
-  const actual = reason === "SUBMITTED" && expiresAt <= getWIBDate() ? "TIME_EXPIRED" : reason;
+  const actual = reason === "SUBMITTED" && expiresAt <= new Date() ? "TIME_EXPIRED" : reason;
   await redis.set(closedKey(attemptId), "1", "EX", 60 * 60 * 24);
   try {
+    console.log("[FINALIZE_ATTEMPT] Flushing attempt", attemptId);
     await flushAttempt(attemptId, true);
+    console.log("[FINALIZE_ATTEMPT] Flush completed for attempt", attemptId);
     const order = (attempt.questionOrder as number[]) ?? [];
     const pack = attempt.exam.packages.find((p) => p.jenjang === attempt.jenjang);
     const weights = new Map(
@@ -526,12 +550,12 @@ export async function finalizeAttempt(
             essayText: "",
             score: "0.00",
             gradingState: "GRADED",
-            gradedAt: getWIBDate(),
+            gradedAt: new Date(),
           },
           update: {
             score: "0.00",
             gradingState: "GRADED",
-            gradedAt: getWIBDate(),
+            gradedAt: new Date(),
             lockedById: null,
             lockedAt: null,
           },
@@ -566,7 +590,7 @@ export async function finalizeAttempt(
       where: { id: attemptId },
       data: {
         status: actual,
-        submittedAt: getWIBDate(),
+        submittedAt: new Date(),
         mcScore: mcScore.toFixed(2),
         essayScore: pendingEssays > 0 && blankEssays === 0 ? null : "0.00",
         totalScore: pendingEssays === 0 ? mcScore.toFixed(2) : null,
@@ -574,20 +598,23 @@ export async function finalizeAttempt(
         lastQuestionIndex: Number((await redis.hget(metaKey(attemptId), "lastQuestionIndex")) ?? 0),
       },
     });
+    const cause = penyebab ?? (actual === "TIME_EXPIRED" ? "lapis_1" : "manual");
     await writeAudit({
       userId: attempt.userId,
-      action: actual === "TIME_EXPIRED" ? "TIME_EXPIRED" : "SUBMIT",
+      action: actual === "TIME_EXPIRED" ? "auto_submit" : "SUBMIT",
       entityType: "exam_attempt",
       entityId: attemptId,
       ipAddress,
+      meta: { penyebab: cause },
     });
     if (actual === "TIME_EXPIRED") {
-      logEvent("ujian_waktu_habis", {
+      logEvent("auto_submit", {
         userId: attempt.userId,
         ujianId: attempt.examId,
         sesiId: attemptId,
         ip: ipAddress,
-        msg: "Waktu ujian habis, jawaban otomatis dikirim",
+        penyebab: cause,
+        msg: "Jawaban otomatis dikirim",
       });
     } else {
       logEvent("ujian_selesai", {
@@ -599,7 +626,11 @@ export async function finalizeAttempt(
       });
     }
   } catch (error) {
+    console.error("[FINALIZE_ATTEMPT] Error finalizing attempt", attemptId, error);
     await redis.del(closedKey(attemptId));
+    await prisma.examAttempt
+      .updateMany({ where: { id: attemptId, submittedAt: null }, data: { status: "IN_PROGRESS" } })
+      .catch(() => undefined);
     throw error;
   }
 }
@@ -636,51 +667,105 @@ export async function logViolation(
   });
 }
 
-export async function addExtraTime(attemptId: number, seconds: number, actorId: number, ipAddress?: string) {
-  if (seconds < 60 || seconds > 60 * 180) throw new AppError("Tambahan waktu di luar batas yang diizinkan.", 400);
+export async function addExtraTime(attemptId: number, seconds: number, actorId: number, ipAddress?: string, reason?: string) {
+  const alasan = (reason ?? "").trim();
+  if (alasan.length < 5) throw new AppError("Alasan minimal 5 karakter.", 400);
+  if (seconds < 60 || seconds > MAX_EXTRA_MINUTES * 60) {
+    throw new AppError(`Tambahan waktu 1 sampai ${MAX_EXTRA_MINUTES} menit per aksi.`, 400);
+  }
   const attempt = await prisma.examAttempt.findUnique({
     where: { id: attemptId },
     include: { exam: true },
   });
   if (!attempt) throw new AppError("Pengerjaan tidak ditemukan.", 404);
-  if (!attempt.startedAt) throw new AppError("Peserta belum memulai ujian.", 409);
+  if (attempt.status !== "IN_PROGRESS" || !attempt.startedAt) {
+    throw new AppError("Tambah waktu hanya untuk pengerjaan yang masih berjalan.", 409);
+  }
   const extraSeconds = attempt.extraSeconds + seconds;
-  const expiresAt = computeDeadline(attempt.startedAt, attempt.exam.durationMinutes, null, extraSeconds);
+  const expiresAt = computeDeadline(attempt.startedAt, attempt.exam.durationMinutes, attempt.exam.endsAt, extraSeconds);
   await prisma.examAttempt.update({
     where: { id: attemptId },
-    data: {
-      extraSeconds,
-      expiresAt,
-      status: "IN_PROGRESS",
-      submittedAt: null,
-      mcScore: null,
-      totalScore: null,
-    },
+    data: { extraSeconds, expiresAt },
   });
-  await redis.del(closedKey(attemptId));
   await writeAttemptExpires(attempt.examId, attempt.userId, expiresAt);
   await redis.hset(metaKey(attemptId), "expiresAt", expiresAt.toISOString());
   await writeAudit({
     userId: actorId,
-    action: "ADD_TIME",
+    action: "waktu_ditambah",
     entityType: "exam_attempt",
     entityId: attemptId,
-    meta: { seconds },
+    meta: { cakupan: "peserta", pesertaId: attempt.userId, detik: seconds, alasan, expiresAt: expiresAt.toISOString() },
     ipAddress,
   });
+}
+
+export async function readAttemptTiming(attemptId: number, userId: number) {
+  const attempt = await prisma.examAttempt.findFirst({
+    where: { id: attemptId, userId },
+    include: { exam: true },
+  });
+  if (!attempt) throw new AppError("Pengerjaan tidak ditemukan.", 404);
+  if (attempt.status === "IN_PROGRESS" && attempt.expiresAt && attempt.startedAt) {
+    const now = new Date();
+    if (attempt.exam.endedAt || !isAnswerAccepted(attempt.expiresAt, now)) {
+      await finalizeAttempt(
+        attempt.id,
+        "TIME_EXPIRED",
+        userId,
+        undefined,
+        attempt.exam.endedAt ? "ujian_diakhiri" : "lapis_1",
+      );
+      attempt.status = "TIME_EXPIRED";
+    }
+  }
+  return {
+    serverNow: new Date().toISOString(),
+    serverTime: new Date().toISOString(),
+    deadlineAt: attempt.expiresAt ? attempt.expiresAt.toISOString() : null,
+    expiresAt: attempt.expiresAt ? attempt.expiresAt.toISOString() : null,
+    status: attempt.status,
+  };
 }
 
 export async function getExamStateForParticipant(examId: number, userId: number) {
   const state = await readExamState(examId);
   if (!state) throw new AppError("Ujian tidak ditemukan.", 404);
+  const now = new Date();
+  const clock = clockFromCache(state);
+  const scheduleStatus = getExamStatus(clock, now);
+  if (scheduleStatus === "ruang_tunggu" || scheduleStatus === "berlangsung") {
+    const warmed = await redis.set(`exam:prefetched:${examId}`, "1", "EX", 60 * 60, "NX");
+    if (warmed === "OK") {
+      await prefetchExamPackages(examId).catch((error) => {
+        logWarn("pra_muat_gagal", { ujianId: examId, msg: error instanceof Error ? error.message : "gagal pra-muat soal" });
+      });
+    }
+  }
   const attempt = await prisma.examAttempt.findUnique({
     where: { examId_userId: { examId, userId } },
-    select: { expiresAt: true, startedAt: true, attendedAt: true, status: true },
+    select: { id: true, expiresAt: true, startedAt: true, attendedAt: true, status: true },
   });
+  if (attempt?.status === "IN_PROGRESS" && attempt.expiresAt && attempt.startedAt) {
+    if (clock.endedAt || !isAnswerAccepted(attempt.expiresAt, now)) {
+      await finalizeAttempt(
+        attempt.id,
+        "TIME_EXPIRED",
+        userId,
+        undefined,
+        clock.endedAt ? "ujian_diakhiri" : "lapis_1",
+      );
+      attempt.status = "TIME_EXPIRED";
+    }
+  }
   return {
-    phase: state.phase,
-    serverTime: toIsoString(getWIBDate()),
-    expiresAt: attempt?.expiresAt ? toIsoString(attempt.expiresAt) : null,
+    phase: scheduleStatus === "berlangsung" ? "RUNNING" : scheduleStatus === "selesai" ? "ENDED" : "NOT_STARTED",
+    scheduleStatus,
+    scheduleMode: clock.scheduleMode,
+    serverNow: now.toISOString(),
+    serverTime: now.toISOString(),
+    startsAt: clock.startsAt.toISOString(),
+    endsAt: clock.endsAt.toISOString(),
+    expiresAt: attempt?.expiresAt ? attempt.expiresAt.toISOString() : null,
     attended: Boolean(attempt?.attendedAt),
     started: Boolean(attempt?.startedAt),
     status: attempt?.status ?? null,

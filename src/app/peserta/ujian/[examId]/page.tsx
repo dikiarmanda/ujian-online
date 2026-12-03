@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { ExamRoom } from "@/components/exam-room";
 import { WaitingRoom } from "@/components/waiting-room";
+import { asExamClock, getExamStatus } from "@/lib/exam-schedule";
 import { getAttemptState } from "@/server/attempts";
 import { requirePageUser } from "@/server/current-user";
 import { prisma } from "@/server/db";
@@ -54,5 +55,24 @@ export default async function UjianPesertaPage({ params }: { params: Promise<{ e
   }
 
   const now = new Date();
-  return <WaitingRoom examId={exam.id} examName={exam.name} startsAt={exam.startsAt.toISOString()} serverNow={now.toISOString()} attended={Boolean(attempt?.attendedAt)} canAttend={now >= exam.attendanceOpensAt && exam.phase !== "ENDED"} initialPhase={exam.phase} />;
+  const scheduleStatus = getExamStatus(asExamClock(exam), now);
+  if (scheduleStatus === "selesai" || scheduleStatus === "draft") {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-page px-4">
+        <p className="rounded-md border border-line bg-paper p-6 text-sm shadow-paper">Ujian sudah ditutup.</p>
+      </main>
+    );
+  }
+  return (
+    <WaitingRoom
+      examId={exam.id}
+      examName={exam.name}
+      startsAt={exam.startsAt.toISOString()}
+      serverNow={now.toISOString()}
+      attended={Boolean(attempt?.attendedAt)}
+      canAttend={scheduleStatus === "ruang_tunggu" || scheduleStatus === "berlangsung"}
+      initialStatus={scheduleStatus}
+      scheduleMode={exam.scheduleMode}
+    />
+  );
 }

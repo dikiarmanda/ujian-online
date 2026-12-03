@@ -4,10 +4,7 @@ import { prisma } from "./db";
 import { AppError } from "./errors";
 import { validateScheduleExam, validateUpdatePackage } from "./validation";
 
-function getWIBDate(): Date {
-  // Server sudah set TZ=Asia/Jakarta, jadi Date.now() sudah WIB
-  return new Date();
-}
+
 
 const itemSchema = z.object({
   questionId: z.number().int().positive(),
@@ -113,7 +110,7 @@ export async function deleteQuestionPackage(id: number, actorId: number, ipAddre
   const used = await prisma.examPackage.count({ where: { packageId: id } });
   // Paket boleh dihapus meski dipakai ujian, karena soal sudah disalin ke exam_package_questions
   // Paket yang sudah dihapus tidak bisa dipilih untuk ujian baru
-  await prisma.questionPackage.update({ where: { id }, data: { deletedAt: getWIBDate() } });
+  await prisma.questionPackage.update({ where: { id }, data: { deletedAt: new Date() } });
   await writeAudit({
     userId: actorId,
     action: "DELETE_PACKAGE",

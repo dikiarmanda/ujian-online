@@ -11,7 +11,8 @@ import {
 } from "@/server/packages";
 import { bulkDeleteQuestions, bulkToggleQuestionStatus, cleanupOrphanedCategories, commitQuestionImport, createCategory, createQuestion, deleteQuestion, stageQuestionImport, toggleQuestionStatus, updateQuestion } from "@/server/questions";
 import { syncParticipants, syncExamResultsToOmbn } from "@/server/sync";
-import { addExtraTime } from "@/server/attempts";
+import { addExtraTime, finalizeAttempt } from "@/server/attempts";
+import { prisma } from "@/server/db";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -146,9 +147,13 @@ export async function POST(req: Request, ctx: Ctx) {
     if (action === "waktu") {
       const body = await readBody(
         req,
-        z.object({ attemptId: z.number().int().positive(), minutes: z.number().int().positive().max(180) }),
+        z.object({
+          attemptId: z.number().int().positive(),
+          minutes: z.number().int().positive().max(60),
+          reason: z.string().trim().min(5).max(500),
+        }),
       );
-      await addExtraTime(body.attemptId, body.minutes * 60, user.userId, ip);
+      await addExtraTime(body.attemptId, body.minutes * 60, user.userId, ip, body.reason);
       return json({ ok: true });
     }
     if (action === "kunci") {
@@ -157,6 +162,22 @@ export async function POST(req: Request, ctx: Ctx) {
         z.object({ answerId: z.number().int().positive(), graderId: z.number().int().positive().optional() }),
       );
       await releaseLock(body.answerId, user.userId, body.graderId, ip);
+      return json({ ok: true });
+    }
+    if (action === "akhiri-attempt") {
+      const body = await readBody(
+        req,
+        z.object({ attemptId: z.number().int().positive() }),
+      );
+      await finalizeAttempt(body.attemptId, "SUBMITTED", user.userId, ip, "manual");
+      return json({ ok: true });
+    }
+    if (action === "hapus-attempt") {
+      const body = await readBody(
+        req,
+        z.object({ attemptId: z.number().int().positive() }),
+      );
+      await prisma.examAttempt.delete({ where: { id: body.attemptId } });
       return json({ ok: true });
     }
     return json({ error: "Tindakan tidak dikenal." }, 404);

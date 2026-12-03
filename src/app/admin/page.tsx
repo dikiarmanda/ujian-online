@@ -1,21 +1,14 @@
 import Link from "next/link";
 import { AdminShell } from "@/components/admin-shell";
-import { StatusChip } from "@/components/chrome";
+import { ExamStatusBadges } from "@/components/exam-status";
 import { formatJakarta } from "@/lib/format";
+import { asExamClock, getExamStatus } from "@/lib/exam-schedule";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { Icon } from "@/lib/icons";
 import { requirePageUser } from "@/server/current-user";
 import { prisma } from "@/server/db";
 
 export const dynamic = "force-dynamic";
-
-type SessionTone = "idle" | "live" | "done";
-
-function getExamPhaseState(phase: string, now: Date): { label: string; tone: SessionTone } {
-  if (phase === "RUNNING") return { label: "Berlangsung", tone: "live" };
-  if (phase === "ENDED") return { label: "Selesai", tone: "done" };
-  return { label: "Mendatang", tone: "idle" };
-}
 
 function ProgressBar({ value, label }: { value: number; label: string }) {
   const clamped = Math.max(0, Math.min(100, value));
@@ -32,40 +25,15 @@ function ProgressBar({ value, label }: { value: number; label: string }) {
   );
 }
 
-function StatCard({
-  href,
-  label,
-  value,
-  hint,
-  icon,
-  emphasize,
-}: {
-  href: string;
-  label: string;
-  value: number;
-  hint: string;
-  icon: React.ReactNode;
-  emphasize?: boolean;
-}) {
+function StatCard({ href, label, value, hint, icon, emphasize }: { href: string; label: string; value: number; hint: string; icon: React.ReactNode; emphasize?: boolean }) {
   return (
-    <Link
-      href={href}
-      className={`group relative flex flex-col justify-between rounded-xl border p-5 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${
-        emphasize
-          ? "border-brand/25 bg-brand-soft/70 shadow-sm hover:border-brand/40"
-          : "border-line/80 bg-paper shadow-sm hover:border-brand/30 hover:bg-white"
-      }`}>
+    <Link href={href} className={`group relative flex flex-col justify-between rounded-xl border p-5 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${emphasize ? "border-brand/25 bg-brand-soft/70 shadow-sm hover:border-brand/40" : "border-line/80 bg-paper shadow-sm hover:border-brand/30 hover:bg-white"}`}>
       <div className="flex items-start justify-between gap-3">
         <p className="text-[11px] font-semibold tracking-[0.08em] text-ink-muted uppercase">{label}</p>
-        <span
-          className={`flex size-9 items-center justify-center rounded-lg transition-colors ${
-            emphasize ? "bg-brand text-white" : "bg-page text-brand group-hover:bg-brand-soft"
-          }`}>
-          {icon}
-        </span>
+        <span className={`flex size-9 items-center justify-center rounded-lg transition-colors ${emphasize ? "bg-brand text-white" : "bg-page text-brand group-hover:bg-brand-soft"}`}>{icon}</span>
       </div>
       <div className="mt-5">
-        <p className="font-digits text-3xl font-semibold tracking-tight text-ink tabular-nums">{value.toLocaleString('id-ID')}</p>
+        <p className="font-digits text-3xl font-semibold tracking-tight text-ink tabular-nums">{value.toLocaleString("id-ID")}</p>
         <p className="mt-1.5 text-sm leading-snug text-ink-muted group-hover:text-ink">{hint}</p>
       </div>
     </Link>
@@ -77,63 +45,51 @@ export default async function AdminHome() {
   const now = new Date();
   const firstName = user.name.trim().split(/\s+/)[0] || user.name;
 
-  const [
-    totalExams,
-    publishedExams,
-    totalSessions,
-    activeSessions,
-    upcomingSessions,
-    totalParticipants,
-    totalAttempts,
-    completedAttempts,
-    pendingGrading,
-    sessions,
-  ] = await Promise.all([
+  const [totalExams, publishedExams, publishedClocks, totalParticipants, totalAttempts, completedAttempts, pendingGrading, sessions] = await Promise.all([
     prisma.exam.count({ where: { deletedAt: null } }),
     prisma.exam.count({ where: { status: "PUBLISHED", deletedAt: null } }),
-    prisma.exam.count({ where: { deletedAt: null } }),
-    prisma.exam.count({ where: { phase: "RUNNING", deletedAt: null } }),
-    prisma.exam.count({ where: { phase: "NOT_STARTED", startsAt: { gt: now }, deletedAt: null } }),
+    prisma.exam.findMany({
+      where: { status: "PUBLISHED", deletedAt: null },
+      select: {
+        status: true,
+        scheduleMode: true,
+        phase: true,
+        attendanceOpensAt: true,
+        startsAt: true,
+        endsAt: true,
+        durationMinutes: true,
+        lateEntryMinutes: true,
+        startedAt: true,
+        endedAt: true,
+      },
+    }),
     prisma.user.count({ where: { role: "PARTICIPANT" } }),
     prisma.examAttempt.count(),
     prisma.examAttempt.count({ where: { status: { in: ["SUBMITTED", "TIME_EXPIRED"] } } }),
     prisma.attemptAnswer.count({ where: { gradingState: "PENDING" } }),
     prisma.exam.findMany({
       include: {
-        _count: { select: { attempts: true, packages: true } },
+        _count: {
+          select: {
+            attempts: true, // total peserta
+          },
+        },
+        attempts: {
+          where: { status: { not: "IN_PROGRESS" } },
+          select: { id: true }, // hanya ambil id untuk hitung
+        },
       },
       where: { deletedAt: null },
       orderBy: [{ startsAt: "desc" }],
       take: 8,
     }),
   ]);
-  console.log(sessions);
-  const liveSessions = sessions.filter((session) => session.phase === "RUNNING");
-  const nextSessions = sessions
-    .filter((session) => session.phase === "NOT_STARTED" && session.startsAt > now)
-    .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())
-    .slice(0, 2);
-  const attentionItems = [
-    activeSessions > 0
-      ? { href: "/admin/ujian", title: `${activeSessions} ujian sedang berlangsung`, detail: "Pantau kehadiran dan pengerjaan peserta." }
-      : null,
-    pendingGrading > 0
-      ? {
-          href: "/admin/laporan",
-          title: `${pendingGrading} jawaban uraian menunggu nilai`,
-          detail: "Serahkan ke petugas penilai atau cek laporan ujian.",
-        }
-      : null,
-    upcomingSessions > 0 && activeSessions === 0
-      ? {
-          href: "/admin/ujian",
-          title: `${upcomingSessions} ujian mendatang`,
-          detail: nextSessions[0]
-            ? `Berikutnya: ${nextSessions[0].name} · ${formatJakarta(nextSessions[0].startsAt)}`
-            : "Siapkan paket soal sebelum dimulai.",
-        }
-      : null,
-  ].filter(Boolean) as { href: string; title: string; detail: string }[];
+  const activeSessions = publishedClocks.filter((exam) => getExamStatus(asExamClock(exam), now) === "berlangsung").length;
+  const upcomingSessions = publishedClocks.filter((exam) => {
+    const scheduleStatus = getExamStatus(asExamClock(exam), now);
+    return scheduleStatus === "terjadwal" || scheduleStatus === "ruang_tunggu";
+  }).length;
+  const liveSessions = sessions.filter((session) => getExamStatus(asExamClock(session), now) === "berlangsung");
 
   const modules = [
     { href: "/admin/soal", title: "Bank soal", detail: "Pilihan ganda, uraian, dan kunci." },
@@ -148,88 +104,27 @@ export default async function AdminHome() {
         <header className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
             <p className="text-sm text-ink-muted">Selamat datang, {firstName}</p>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">Ringkas ruang ujian</h1>
-            <p className="mt-1.5 max-w-lg text-sm leading-relaxed text-ink-muted">
-              Pantau sesi, kehadiran, dan tugas penilaian dari satu tempat.
-            </p>
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">Dashboard ruang ujian</h1>
+            <p className="mt-1.5 max-w-lg text-sm leading-relaxed text-ink-muted">Pantau sesi, kehadiran, dan tugas penilaian dari satu tempat.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Link
-              href="/admin/ujian"
-              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-brand px-5 text-sm font-semibold text-white shadow-sm transition hover:brightness-110">
+            <Link href="/admin/ujian" className="inline-flex min-h-11 items-center justify-center rounded-xl bg-brand px-5 text-sm font-semibold text-white shadow-sm transition hover:brightness-110">
+              <FontAwesomeIcon icon={Icon.Plus} className="size-4 mr-2" />
               Buat ujian
             </Link>
-            <Link
-              href="/admin/soal/baru"
-              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line bg-paper px-4 text-sm font-semibold text-ink transition hover:border-brand hover:text-brand">
+            <Link href="/admin/soal/baru" className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line bg-paper px-4 text-sm font-semibold text-ink transition hover:border-brand hover:text-brand">
+              <FontAwesomeIcon icon={Icon.Plus} className="size-4 mr-2" />
               Tambah soal
-            </Link>
-            <Link
-              href="/admin/peserta"
-              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-transparent px-4 text-sm font-semibold text-ink-muted transition hover:bg-paper hover:text-brand">
-              Sinkron peserta
             </Link>
           </div>
         </header>
 
         <section aria-label="Angka ringkas" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <StatCard
-            href="/admin/ujian"
-            label="Sesi aktif"
-            value={activeSessions}
-            hint={upcomingSessions ? `${upcomingSessions} mendatang` : "Tidak ada jadwal berikutnya"}
-            icon={<FontAwesomeIcon icon={Icon.Rotate} className="size-5" />}
-            emphasize={activeSessions > 0}
-          />
-          <StatCard
-            href="/admin/ujian"
-            label="Ujian"
-            value={totalExams}
-            hint={`${publishedExams} diterbitkan · ${totalSessions} sesi`}
-            icon={<FontAwesomeIcon icon={Icon.Calendar} className="size-5" />}
-          />
-          <StatCard
-            href="/admin/peserta"
-            label="Peserta"
-            value={totalParticipants}
-            hint="Akun peserta terdaftar"
-            icon={<FontAwesomeIcon icon={Icon.Users} className="size-5" />}
-          />
-          <StatCard
-            href="/admin/laporan"
-            label="Pengerjaan"
-            value={totalAttempts}
-            hint={`${completedAttempts} sudah dikirim${pendingGrading ? ` · ${pendingGrading} menunggu` : ""}`}
-            icon={<FontAwesomeIcon icon={Icon.CheckCircle} className="size-5" />}
-            emphasize={pendingGrading > 0}
-          />
+          <StatCard href="/admin/ujian" label="Sesi aktif" value={activeSessions} hint={upcomingSessions ? `${upcomingSessions} mendatang` : "Tidak ada jadwal berikutnya"} icon={<FontAwesomeIcon icon={Icon.Rotate} className="size-5" />} emphasize={activeSessions > 0} />
+          <StatCard href="/admin/ujian" label="Ujian" value={totalExams} hint={`${publishedExams} diterbitkan · ${totalExams} sesi`} icon={<FontAwesomeIcon icon={Icon.Calendar} className="size-5" />} />
+          <StatCard href="/admin/peserta" label="Peserta" value={totalParticipants} hint="Akun peserta terdaftar" icon={<FontAwesomeIcon icon={Icon.Users} className="size-5" />} />
+          <StatCard href="/admin/laporan" label="Pengerjaan" value={totalAttempts} hint={`${completedAttempts} sudah dikirim${pendingGrading ? ` · ${pendingGrading} menunggu` : ""}`} icon={<FontAwesomeIcon icon={Icon.CheckCircle} className="size-5" />} emphasize={pendingGrading > 0} />
         </section>
-
-        {attentionItems.length > 0 ? (
-          <section aria-label="Perlu perhatian" className="overflow-hidden rounded-xl border border-mark-edge/25 bg-mark/40 shadow-sm">
-            <div className="border-b border-mark-edge/15 px-5 py-3">
-              <h2 className="text-sm font-semibold text-mark-ink">Perlu perhatian</h2>
-            </div>
-            <ul className="divide-y divide-mark-edge/15">
-              {attentionItems.map((item) => (
-                <li key={item.title}>
-                  <Link
-                    href={item.href}
-                    className="flex items-center justify-between gap-4 px-5 py-3.5 transition-colors hover:bg-mark/60">
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-ink">{item.title}</p>
-                      <p className="mt-0.5 text-xs text-ink-muted">{item.detail}</p>
-                    </div>
-                    <span className="inline-flex shrink-0 items-center gap-1 text-sm font-semibold text-mark-ink">
-                      Buka
-                      <FontAwesomeIcon icon={Icon.ChevronRight} className="size-3.5" />
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
 
         {liveSessions.length > 0 ? (
           <section className="flex flex-col gap-4">
@@ -239,29 +134,22 @@ export default async function AdminHome() {
             </div>
             <div className="grid gap-3 md:grid-cols-2">
               {liveSessions.map((session) => {
-                const attendancePct =
-                  session._count.attempts > 0
-                    ? Math.round((session._count.packages / session._count.attempts) * 100)
-                    : 0;
+                const attendancePct = session._count.attempts > 0 ? Math.round((session.attempts.length / session._count.attempts) * 100) : 0;
                 const jenjangGroups = session.jenjangGroups ? JSON.parse(session.jenjangGroups) : [];
                 return (
-                  <Link
-                    key={session.id}
-                    href={`/admin/ujian/${session.id}`}
-                    className="rounded-xl border border-brand/20 bg-paper p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:border-brand/40 hover:shadow-md">
+                  <Link key={session.id} href={`/admin/ujian/${session.id}`} className="rounded-xl border border-brand/20 bg-paper p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:border-brand/40 hover:shadow-md">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <StatusChip label="Berlangsung" tone="live" />
+                        <ExamStatusBadges status={session.status} scheduleStatus={getExamStatus(asExamClock(session), now)} />
                         <p className="mt-2.5 truncate font-semibold text-ink">
                           {session.name}
                           {jenjangGroups.length > 0 && ` (${jenjangGroups.join(", ")})`}
                         </p>
                         <p className="text-sm text-ink-muted">{formatJakarta(session.startsAt)}</p>
                       </div>
-
                     </div>
                     <div className="mt-5 grid grid-cols-2 gap-4">
-                      <ProgressBar value={attendancePct} label="hadir" />
+                      <ProgressBar value={attendancePct} label="Selesai" />
                       <div>
                         <p className="font-digits text-sm font-semibold text-ink tabular-nums">
                           {session._count.attempts}
@@ -294,8 +182,7 @@ export default async function AdminHome() {
               <div
                 className="pointer-events-none absolute inset-0 opacity-70"
                 style={{
-                  background:
-                    "radial-gradient(ellipse 80% 60% at 50% -10%, color-mix(in srgb, var(--color-brand) 14%, transparent), transparent 70%)",
+                  background: "radial-gradient(ellipse 80% 60% at 50% -10%, color-mix(in srgb, var(--color-brand) 14%, transparent), transparent 70%)",
                 }}
                 aria-hidden="true"
               />
@@ -304,22 +191,16 @@ export default async function AdminHome() {
                   <FontAwesomeIcon icon={Icon.Calendar} className="size-7" />
                 </span>
                 <p className="text-lg font-semibold text-ink">Belum ada sesi ujian</p>
-                <p className="mt-2 text-sm leading-relaxed text-ink-muted">
-                  Mulai dengan membuat ujian, lalu atur jadwal sesi dan tugaskan peserta. Ringkasan kehadiran akan muncul di sini.
-                </p>
+                <p className="mt-2 text-sm leading-relaxed text-ink-muted">Mulai dengan membuat ujian, lalu atur jadwal sesi dan tugaskan peserta. Ringkasan kehadiran akan muncul di sini.</p>
                 <ol className="mt-6 w-full space-y-2 text-left text-sm text-ink-muted">
                   {["Buat ujian & paket soal", "Jadwalkan sesi", "Tugaskan peserta"].map((step, i) => (
                     <li key={step} className="flex items-center gap-3 rounded-lg bg-page/80 px-3 py-2.5">
-                      <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-brand text-[11px] font-semibold text-white">
-                        {i + 1}
-                      </span>
+                      <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-brand text-[11px] font-semibold text-white">{i + 1}</span>
                       {step}
                     </li>
                   ))}
                 </ol>
-                <Link
-                  href="/admin/ujian"
-                  className="mt-7 inline-flex min-h-11 items-center justify-center rounded-xl bg-brand px-5 text-sm font-semibold text-white shadow-sm transition hover:brightness-110">
+                <Link href="/admin/ujian" className="mt-7 inline-flex min-h-11 items-center justify-center rounded-xl bg-brand px-5 text-sm font-semibold text-white shadow-sm transition hover:brightness-110">
                   Mulai dari ujian pertama
                 </Link>
               </div>
@@ -328,16 +209,13 @@ export default async function AdminHome() {
             <>
               <ul className="flex flex-col gap-3 md:hidden">
                 {sessions.map((session) => {
-                  const state = getExamPhaseState(session.phase, now);
-                  const attendancePct =
-                    session._count.attempts > 0
-                      ? Math.round((session._count.packages / session._count.attempts) * 100)
-                      : 0;
+                  const scheduleStatus = getExamStatus(asExamClock(session), now);
+                  const attendancePct = session._count.attempts > 0 ? Math.round((session.attempts.length / session._count.attempts) * 100) : 0;
                   const jenjangGroups = session.jenjangGroups ? JSON.parse(session.jenjangGroups) : [];
                   return (
                     <li key={session.id} className="rounded-xl border border-line/80 bg-paper p-4 shadow-sm">
                       <div className="flex items-start justify-between gap-2">
-                        <StatusChip label={state.label} tone={state.tone} />
+                        <ExamStatusBadges status={session.status} scheduleStatus={scheduleStatus} />
                         <span className="text-xs text-ink-muted">{session.durationMinutes} mnt</span>
                       </div>
                       <Link href={`/admin/ujian/${session.id}`} className="mt-2 block font-semibold text-ink hover:text-brand">
@@ -346,7 +224,7 @@ export default async function AdminHome() {
                       </Link>
                       <p className="mt-2 text-xs text-ink-muted">{formatJakarta(session.startsAt)}</p>
                       <div className="mt-3 flex items-end justify-between gap-3">
-                        <ProgressBar value={attendancePct} label={`${session._count.packages}/${session._count.attempts} hadir`} />
+                        <ProgressBar value={attendancePct} label={`${session._count.attempts}/${session._count.attempts} hadir`} />
                         <div className="flex gap-3">
                           <Link href={`/admin/ujian/${session.id}`} className="text-xs font-semibold text-brand">
                             Kelola
@@ -368,25 +246,21 @@ export default async function AdminHome() {
                       <th className="px-4 py-3.5">Status</th>
                       <th className="px-4 py-3.5">Ujian & sesi</th>
                       <th className="px-4 py-3.5">Jadwal</th>
-                      <th className="px-4 py-3.5">Kehadiran</th>
                       <th className="px-4 py-3.5">Pengerjaan</th>
                       <th className="px-4 py-3.5 text-right">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line/70">
                     {sessions.map((session) => {
-                      const state = getExamPhaseState(session.phase, now);
-                      const attendancePct =
-                        session._count.attempts > 0
-                          ? Math.round((session._count.packages / session._count.attempts) * 100)
-                          : 0;
+                      const scheduleStatus = getExamStatus(asExamClock(session), now);
+                      const attendancePct = session._count.attempts > 0 ? Math.round((session.attempts.length / session._count.attempts) * 100) : 0;
                       const jenjangGroups = session.jenjangGroups ? JSON.parse(session.jenjangGroups) : [];
                       return (
                         <tr key={session.id} className="transition-colors hover:bg-brand-soft/25">
                           <td className="px-4 py-3.5">
-                            <StatusChip label={state.label} tone={state.tone} />
+                            <ExamStatusBadges status={session.status} scheduleStatus={scheduleStatus} />
                           </td>
-                          <td className="px-4 py-3.5">
+                          <td className="px-4 py-3.5 max-w-sm">
                             <Link href={`/admin/ujian/${session.id}`} className="font-semibold text-ink hover:text-brand">
                               {session.name}
                               {jenjangGroups.length > 0 && ` (${jenjangGroups.join(", ")})`}
@@ -398,25 +272,14 @@ export default async function AdminHome() {
                             <span className="block text-xs text-ink-muted">{session.durationMinutes} menit</span>
                           </td>
                           <td className="px-4 py-3.5">
-                            <ProgressBar
-                              value={attendancePct}
-                              label={`${session._count.packages}/${session._count.attempts}`}
-                            />
-                          </td>
-                          <td className="px-4 py-3.5">
-                            <span className="font-digits font-semibold text-ink tabular-nums">{session._count.attempts}</span>
-                            <span className="block text-xs text-ink-muted">mulai mengerjakan</span>
+                            <ProgressBar value={attendancePct} label={`${session._count.attempts}/${session._count.attempts}`} />
                           </td>
                           <td className="px-4 py-3.5 text-right">
                             <div className="flex items-center justify-end gap-2">
-                              <Link
-                                href={`/admin/ujian/${session.id}`}
-                                className="rounded-lg border border-line px-2.5 py-1.5 text-xs font-semibold text-ink transition hover:border-brand hover:text-brand">
+                              <Link href={`/admin/ujian/${session.id}`} className="rounded-lg border border-line px-2.5 py-1.5 text-xs font-semibold text-ink transition hover:border-brand hover:text-brand">
                                 Kelola
                               </Link>
-                              <Link
-                                href={`/admin/laporan/${session.id}`}
-                                className="rounded-lg bg-brand-soft px-2.5 py-1.5 text-xs font-semibold text-brand transition hover:bg-brand hover:text-white">
+                              <Link href={`/admin/laporan/${session.id}`} className="rounded-lg bg-brand-soft px-2.5 py-1.5 text-xs font-semibold text-brand transition hover:bg-brand hover:text-white">
                                 Laporan
                               </Link>
                             </div>
@@ -436,10 +299,7 @@ export default async function AdminHome() {
           <p className="mt-0.5 text-sm text-ink-muted">Pintasan ke pekerjaan harian admin.</p>
           <nav className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {modules.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                className="group flex flex-col rounded-xl border border-line/80 bg-paper p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:border-brand/30 hover:shadow-md">
+              <Link key={item.href} href={item.href} className="group flex flex-col rounded-xl border border-line/80 bg-paper p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:border-brand/30 hover:shadow-md">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-sm font-semibold text-ink group-hover:text-brand">{item.title}</p>
                   <FontAwesomeIcon icon={Icon.ChevronRight} className="size-3.5 text-ink-muted opacity-0 transition group-hover:translate-x-0.5 group-hover:opacity-100 group-hover:text-brand" />

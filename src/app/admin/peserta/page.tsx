@@ -1,4 +1,5 @@
 import { AdminShell } from "@/components/admin-shell";
+import { StatCard } from "@/components/stat-card";
 import { SyncButton } from "@/components/admin-forms";
 import { PesertaPanel } from "@/components/peserta-panel";
 import { formatJakarta } from "@/lib/format";
@@ -8,19 +9,9 @@ import { listSyncLogs } from "@/server/sync";
 
 export const dynamic = "force-dynamic";
 
-function StatCard({ label, value, hint }: { label: string; value: string | number; hint: string }) {
-  return (
-    <div className="rounded-xl border border-line/80 bg-paper p-4 shadow-sm">
-      <p className="text-[11px] font-semibold tracking-[0.08em] text-ink-muted uppercase">{label}</p>
-      <p className="mt-2 font-digits text-2xl font-semibold tracking-tight text-ink tabular-nums">{value.toLocaleString('id-ID')}</p>
-      <p className="mt-1 text-xs leading-snug text-ink-muted">{hint}</p>
-    </div>
-  );
-}
-
 export default async function PesertaAdminPage() {
   const user = await requirePageUser(["ADMIN"]);
-  const [users, logs, totalCount, activeCount, groupRows] = await Promise.all([
+  const [users, logs, totalCount, activeCount, groupRows, attempts] = await Promise.all([
     prisma.user.findMany({
       where: { role: "PARTICIPANT" },
       orderBy: { name: "asc" },
@@ -34,7 +25,22 @@ export default async function PesertaAdminPage() {
       select: { groupName: true },
       distinct: ["groupName"],
     }),
+    prisma.examAttempt.findMany({
+      select: { id: true, userId: true },
+      orderBy: { createdAt: "desc" },
+    }),
   ]);
+
+  // Get latest attempt for each user
+  const latestAttempts = new Map<number, number>();
+  for (const attempt of attempts) {
+    if (!latestAttempts.has(attempt.userId)) {
+      latestAttempts.set(attempt.userId, attempt.id);
+    }
+  }
+
+  // Convert to plain object for serialization
+  const latestAttemptsObj = Object.fromEntries(latestAttempts);
 
   const lastLog = logs[0] ?? null;
   const lastSyncLabel = lastLog ? formatJakarta(lastLog.startedAt) : "Belum pernah";
@@ -69,7 +75,7 @@ export default async function PesertaAdminPage() {
           <StatCard label="Sinkron terakhir" value={lastLog ? lastLog.successCount : "—"} hint={`${lastSyncLabel} · ${lastSyncHint}`} />
         </section>
 
-        <PesertaPanel users={users} />
+        <PesertaPanel users={users} latestAttempts={latestAttemptsObj} />
 
         <section className="flex flex-col gap-4">
           <div>

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { PetugasShell } from "@/components/petugas-shell";
-import { PaginatedDataTable } from "@/components/data-table";
+import { DataTable } from "@/components/data-table";
 import { formatJakarta } from "@/lib/format";
 import { requirePageUser } from "@/server/current-user";
 import { prisma } from "@/server/db";
@@ -120,7 +120,7 @@ export default async function PaketPreviewPage() {
                 : "Belum ada paket soal."}
             </div>
           ) : (
-            <PaginatedDataTable
+            <DataTable
               headers={["Nama Paket", "Ujian", "Jenjang", "Jumlah Soal", "Mulai", ""]}
               rows={packageRows.map((row) => [
                 <span key={`${row.questionPackageId}-name`} className="font-semibold text-ink">{row.packageName}</span>,

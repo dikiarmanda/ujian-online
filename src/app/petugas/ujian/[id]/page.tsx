@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ExamStatusBadges } from "@/components/exam-status";
+import { StatCard } from "@/components/stat-card";
 import { PetugasShell } from "@/components/petugas-shell";
+import { asExamClock, getExamStatus } from "@/lib/exam-schedule";
 import { formatJakarta } from "@/lib/format";
 import { getAksesLomba } from "@/server/akses-lomba";
 import { requirePageUser } from "@/server/current-user";
@@ -10,28 +13,6 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { Icon } from "@/lib/icons";
 
 export const dynamic = "force-dynamic";
-
-const statusMeta = {
-  DRAFT: { label: "Draf", className: "bg-page text-ink-muted" },
-  PUBLISHED: { label: "Terbit", className: "bg-brand-soft text-brand" },
-  ARCHIVED: { label: "Arsip", className: "bg-mark text-mark-ink" },
-} as const;
-
-const phaseMeta = {
-  NOT_STARTED: { label: "Belum mulai", className: "bg-page text-ink-muted" },
-  RUNNING: { label: "Berjalan", className: "bg-brand-soft text-brand" },
-  ENDED: { label: "Selesai", className: "bg-brand text-white" },
-} as const;
-
-function StatCard({ label, value, hint }: { label: string; value: string | number; hint: string }) {
-  return (
-    <div className="rounded-xl border border-line/80 bg-paper p-4 shadow-sm">
-      <p className="text-[11px] font-semibold tracking-[0.08em] text-ink-muted uppercase">{label}</p>
-      <p className="mt-2 font-digits text-2xl font-semibold tracking-tight text-ink tabular-nums">{value}</p>
-      <p className="mt-1 text-xs leading-snug text-ink-muted">{hint}</p>
-    </div>
-  );
-}
 
 function truncateText(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
@@ -64,8 +45,7 @@ export default async function PetugasUjianDetailPage({ params }: { params: Promi
   }
 
   const counts = await getExamParticipantCounts(exam.id);
-  const status = statusMeta[exam.status];
-  const phase = phaseMeta[exam.phase];
+  const scheduleStatus = getExamStatus(asExamClock(exam), new Date());
 
   return (
     <PetugasShell name={user.name} current="/petugas/ujian">
@@ -77,10 +57,7 @@ export default async function PetugasUjianDetailPage({ params }: { params: Promi
           </Link>
 
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className={`inline-flex items-center rounded-md px-2 py-1 text-xs font-semibold ${status.className}`}>{status.label}</span>
-              <span className={`inline-flex items-center rounded-md px-2 py-1 text-xs font-semibold ${phase.className}`}>{phase.label}</span>
-            </div>
+            <ExamStatusBadges status={exam.status} scheduleStatus={scheduleStatus} />
             <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink">{exam.name}</h1>
             <p className="mt-1.5 text-sm text-ink-muted">
               Tingkat {exam.competitionLevel} · {exam.durationMinutes} menit · absensi {formatJakarta(exam.attendanceOpensAt)}

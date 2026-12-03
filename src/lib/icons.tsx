@@ -65,6 +65,7 @@ import {
   faPenToSquare,
   faArrowsRotate,
   faRankingStar,
+  faChartColumn,
 } from "@fortawesome/free-solid-svg-icons";
 
 export const Icon = {
@@ -124,4 +125,5 @@ export const Icon = {
   PenToSquare: faPenToSquare,
   ArrowsRotate: faArrowsRotate,
   RankingStar: faRankingStar,
+  ChartColumn: faChartColumn,
 };

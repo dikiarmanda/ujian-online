@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { formatJakarta } from "@/lib/format";
 
 export function LogoutButton() {
   return (
@@ -23,13 +24,16 @@ export function AppBar({ title, name, role }: { title: string; name?: string; ro
   const [latency, setLatency] = useState<number | null>(null);
 
   useEffect(() => {
-    // Update clock every second
+    // Update clock every second using Jakarta timezone
     const updateTime = () => {
       const now = new Date();
-      const hours = String(now.getHours()).padStart(2, "0");
-      const minutes = String(now.getMinutes()).padStart(2, "0");
-      const seconds = String(now.getSeconds()).padStart(2, "0");
-      setCurrentTime(`${hours}:${minutes}:${seconds}`);
+      const formatter = new Intl.DateTimeFormat("id-ID", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        timeZone: "Asia/Jakarta",
+      });
+      setCurrentTime(formatter.format(now));
     };
     updateTime();
     const interval = setInterval(updateTime, 1000);
@@ -121,9 +125,9 @@ export function SubmittedNotice() {
           ✓
         </div>
         <h1 className="text-lg font-semibold">Jawaban sudah terkirim</h1>
-        <p className="mt-2 text-ink-muted">Ujian telah terkirim. Hasil tidak ditampilkan pada halaman ini.</p>
+        <p className="mt-2 text-ink-muted">Ujian telah terkirim. Terima kasih atas partisipasinya.</p>
         <a href="/peserta" className="mt-6 inline-flex min-h-11 items-center rounded-md border border-line-strong px-4 text-sm font-semibold hover:border-brand hover:text-brand">
-          Kembali ke daftar ujian
+          Kembali ke beranda
         </a>
       </section>
     </main>

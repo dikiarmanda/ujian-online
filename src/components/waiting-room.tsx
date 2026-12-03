@@ -3,8 +3,13 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { LogoutButton } from "@/components/chrome";
+import type { ExamScheduleStatus, ScheduleMode } from "@/lib/exam-schedule";
 
-type Phase = "NOT_STARTED" | "RUNNING" | "ENDED";
+type StateResponse = {
+  scheduleStatus: ExamScheduleStatus;
+  serverNow: string;
+  startsAt: string;
+};
 
 export function WaitingRoom({
   examId,
@@ -13,7 +18,8 @@ export function WaitingRoom({
   serverNow,
   attended,
   canAttend,
-  initialPhase,
+  initialStatus,
+  scheduleMode,
 }: {
   examId: number;
   examName: string;
@@ -21,45 +27,51 @@ export function WaitingRoom({
   serverNow: string;
   attended: boolean;
   canAttend: boolean;
-  initialPhase: Phase;
+  initialStatus: ExamScheduleStatus;
+  scheduleMode: ScheduleMode;
 }) {
-  const [offset] = useState(() => new Date(serverNow).getTime() - Date.now());
+  const [offset, setOffset] = useState(() => new Date(serverNow).getTime() - Date.now());
   const [now, setNow] = useState(() => Date.now());
   const [error, setError] = useState<string | null>(null);
   const [attending, setAttending] = useState(false);
   const [entering, setEntering] = useState(false);
   const [present, setPresent] = useState(attended);
-  const [phase, setPhase] = useState<Phase>(initialPhase);
+  const [status, setStatus] = useState<ExamScheduleStatus>(initialStatus);
+  const [startMs, setStartMs] = useState(() => new Date(startsAt).getTime());
   const [clock, setClock] = useState("");
-  const startMs = new Date(startsAt).getTime();
-  const open = phase === "RUNNING";
+  const open = status === "berlangsung";
+  const closed = status === "selesai";
   const remain = Math.max(0, startMs - (now + offset));
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    const timer = window.setInterval(() => setNow(Date.now()), 250);
     return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
-    const date = new Date(startsAt);
-    const hours = String(date.getHours()).padStart(2, "0");
-    const minutes = String(date.getMinutes()).padStart(2, "0");
-    setClock(`${hours}:${minutes}`);
-  }, [startsAt]);
+    const formatter = new Intl.DateTimeFormat("id-ID", {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: "Asia/Jakarta",
+    });
+    setClock(formatter.format(new Date(startMs)));
+  }, [startMs]);
 
   useEffect(() => {
-    if (phase !== "NOT_STARTED") return;
+    if (closed) return;
     let cancelled = false;
     let timer: number | undefined;
     const poll = () => {
       const jitter = 3000 + Math.floor(Math.random() * 2000) - 1000;
       timer = window.setTimeout(() => {
         if (cancelled) return;
-        void api<{ phase: Phase; serverTime: string }>(`/api/exam/${examId}/state`, { method: "GET" })
+        void api<StateResponse>(`/api/exam/${examId}/state`, { method: "GET" })
           .then((data) => {
             if (cancelled) return;
-            setPhase(data.phase);
-            if (data.phase === "NOT_STARTED" || data.phase === "RUNNING") poll();
+            setStatus(data.scheduleStatus);
+            setStartMs(new Date(data.startsAt).getTime());
+            setOffset(new Date(data.serverNow).getTime() - Date.now());
+            if (data.scheduleStatus !== "selesai") poll();
           })
           .catch(() => {
             if (!cancelled) poll();
@@ -71,9 +83,16 @@ export function WaitingRoom({
       cancelled = true;
       if (timer) window.clearTimeout(timer);
     };
-  }, [examId, phase]);
+  }, [closed, examId]);
 
   const step = !present ? 1 : !open ? 2 : 3;
+  const message = status === "selesai"
+    ? "Ujian sudah selesai."
+    : open
+        ? "Ujian sudah dibuka. Silakan mulai mengerjakan."
+        : scheduleMode === "MANUAL"
+          ? "Menunggu juri menekan Mulai. Soal belum dikirim ke perangkat Anda."
+          : "Menunggu jam mulai. Soal belum dikirim ke perangkat Anda.";
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-page px-4 py-10">
@@ -84,19 +103,11 @@ export function WaitingRoom({
         </div>
         <p className="mt-6 text-xs font-semibold tracking-wide text-brand uppercase">Ruang tunggu</p>
         <h1 className="mt-1 text-xl font-semibold">{examName}</h1>
-        <p className="mt-6 text-sm">
-          {open
-            ? "Juri sudah membuka ujian. Silakan mulai mengerjakan."
-            : phase === "ENDED"
-              ? "Ujian sudah ditutup oleh juri."
-              : "Menunggu aba-aba juri. Soal belum dikirim ke perangkat Anda."}
-        </p>
-        <p className="mt-2 text-sm text-ink-muted">Jadwal rencana pukul {clock} WIB.</p>
-        {!open && phase !== "ENDED" ? (
-          <p className="mt-3 font-digits text-3xl text-brand">{formatRemain(remain)}</p>
-        ) : null}
+        <p className="mt-6 text-sm">{message}</p>
+        <p className="mt-2 text-sm text-ink-muted">Jadwal mulai pukul {clock} WIB.</p>
+        {!open && !closed ? <p className="mt-3 font-digits text-3xl text-brand">{formatRemain(remain)}</p> : null}
         <ol className="mt-6 grid grid-cols-3 gap-2 text-xs">
-          {["Absen", "Menunggu juri", "Mulai"].map((label, index) => {
+          {["Absen", "Menunggu", "Mulai"].map((label, index) => {
             const active = step === index + 1;
             const done = step > index + 1;
             return (
@@ -110,7 +121,7 @@ export function WaitingRoom({
         </ol>
         {error ? <p className="mt-4 rounded-sm bg-mark px-3 py-2 text-sm text-alert">{error}</p> : null}
         <div className="mt-6 flex flex-wrap gap-2">
-          {!present && canAttend ? (
+          {!present && canAttend && !closed ? (
             <button
               type="button"
               disabled={attending}
@@ -127,11 +138,11 @@ export function WaitingRoom({
           ) : null}
           <button
             type="button"
-            disabled={entering}
+            disabled={entering || !open}
             className="min-h-11 rounded-md bg-brand px-4 font-semibold text-white hover:brightness-110 disabled:opacity-50"
             onClick={() => {
               setEntering(true);
-              const wait = Math.floor(Math.random() * 5000);
+              const wait = Math.floor(Math.random() * 1500);
               window.setTimeout(() => {
                 void document.documentElement.requestFullscreen?.().catch(() => undefined);
                 void api<{ attemptId: number }>("/api/peserta/mulai", { body: { examId } })

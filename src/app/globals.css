@@ -132,36 +132,36 @@ span.flatpickr-weekday {
   background: var(--color-brand-soft);
 }
 
-/* Select2 — selaras dengan form filter admin */
-.soal-filter-form .select2-container {
+/* Select2 — selaras dengan form biasa */
+.select2-container {
   width: 100% !important;
 }
 
-.soal-filter-form .select2-container--default .select2-selection--single {
-  min-height: 2.75rem;
-  border: 1px solid var(--color-line);
-  border-radius: 0.75rem;
-  background: color-mix(in srgb, var(--color-page) 60%, transparent);
-  padding: 0.35rem 0.5rem;
+.select2-container--default .select2-selection--single {
+  min-height: 2.5rem;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 8px;
+  background: var(--color-paper);
+  padding: 0.2rem 0.5rem;
 }
 
-.soal-filter-form .select2-container--default .select2-selection--single .select2-selection__rendered {
+.select2-container--default .select2-selection--single .select2-selection__rendered {
   color: var(--color-ink);
   line-height: 2rem;
-  padding-left: 0.35rem;
+  padding-left: 0;
 }
 
-.soal-filter-form .select2-container--default .select2-selection--single .select2-selection__placeholder {
+.select2-container--default .select2-selection--single .select2-selection__placeholder {
   color: var(--color-ink-muted);
 }
 
-.soal-filter-form .select2-container--default .select2-selection--single .select2-selection__arrow {
-  height: 2.5rem;
-  right: 0.4rem;
+.select2-container--default .select2-selection--single .select2-selection__arrow {
+  height: 2rem;
+  right: 0.5rem;
 }
 
-.soal-filter-form .select2-container--default.select2-container--focus .select2-selection--single,
-.soal-filter-form .select2-container--default.select2-container--open .select2-selection--single {
+.select2-container--default.select2-container--focus .select2-selection--single,
+.select2-container--default.select2-container--open .select2-selection--single {
   border-color: var(--color-brand);
   box-shadow: 0 0 0 3px var(--color-brand-soft);
 }

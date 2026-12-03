@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AdminShell } from "@/components/admin-shell";
+import { StatCard } from "@/components/stat-card";
 import { LaporanPanel } from "@/components/laporan-panel";
 import { formatJakarta } from "@/lib/format";
 import { requirePageUser } from "@/server/current-user";
@@ -8,16 +9,6 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { Icon } from "@/lib/icons";
 
 export const dynamic = "force-dynamic";
-
-function StatCard({ label, value, hint }: { label: string; value: number; hint: string }) {
-  return (
-    <div className="rounded-xl border border-line/80 bg-paper p-4 shadow-sm">
-      <p className="text-[11px] font-semibold tracking-[0.08em] text-ink-muted uppercase">{label}</p>
-      <p className="mt-2 font-digits text-2xl font-semibold tracking-tight text-ink tabular-nums">{value.toLocaleString("id-ID")}</p>
-      <p className="mt-1 text-xs leading-snug text-ink-muted">{hint}</p>
-    </div>
-  );
-}
 
 function getExamStatus(phase: string, startsAt: Date, now: Date): "live" | "upcoming" | "done" {
   if (phase === "RUNNING") return "live";

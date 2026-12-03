@@ -1,22 +1,8 @@
 import { z } from "zod";
-import { attend, getExamStateForParticipant, startAttempt } from "@/server/attempts";
+import { attend, getExamStateForParticipant, readAttemptTiming, startAttempt } from "@/server/attempts";
 import { AppError } from "@/server/errors";
 import { json, readBody, requestIp, requireApiUser, withErrors } from "@/server/http";
-
-function getWIBDate(): Date {
-  // Server sudah set TZ=Asia/Jakarta, jadi Date.now() sudah WIB
-  return new Date();
-}
-
-function toWIBString(date: Date): string {
-  // Simpan sebagai timestamp Unix untuk menghindari masalah timezone (untuk Redis)
-  return String(date.getTime());
-}
-
-function toIsoString(date: Date): string {
-  // Untuk response ke frontend, gunakan ISO string
-  return date.toISOString();
-}
+import { hitRateLimit } from "@/server/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -42,6 +28,7 @@ export async function POST(req: Request, ctx: Ctx) {
       return json({ ok: true });
     }
     if (action === "mulai") {
+      await hitRateLimit(`rl:mulai:${user.userId}`, 6, 10);
       const body = await readBody(req, z.object({ examId: z.number().int().positive() }));
       const attemptId = await startAttempt(body.examId, user.userId, jenjang, ip);
       return json({ attemptId });
@@ -61,15 +48,7 @@ export async function GET(req: Request, ctx: Ctx) {
     }
     if (action !== "waktu") return json({ error: "Tindakan tidak dikenal." }, 404);
     const attemptId = Number(new URL(req.url).searchParams.get("attemptId"));
-    const { prisma } = await import("@/server/db");
-    const attempt = await prisma.examAttempt.findFirst({ where: { id: attemptId, userId: user.userId } });
-    if (!attempt) return json({ error: "Pengerjaan tidak ditemukan." }, 404);
-    return json({
-      serverNow: toIsoString(getWIBDate()),
-      serverTime: toIsoString(getWIBDate()),
-      deadlineAt: attempt.expiresAt ? toIsoString(attempt.expiresAt) : null,
-      expiresAt: attempt.expiresAt ? toIsoString(attempt.expiresAt) : null,
-      status: attempt.status,
-    });
+    if (!Number.isFinite(attemptId) || attemptId < 1) return json({ error: "Pengerjaan tidak ditemukan." }, 404);
+    return json(await readAttemptTiming(attemptId, user.userId));
   });
 }

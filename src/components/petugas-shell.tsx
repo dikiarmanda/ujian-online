@@ -6,11 +6,11 @@ import { Icon } from "@/lib/icons";
 import os from 'os';
 
 const links = [
-  {
-    href: "/petugas/ujian",
-    label: "Kontrol Ujian",
-    icon: <FontAwesomeIcon icon={Icon.Calendar} className="size-4" />,
-  },
+  // {
+  //   href: "/petugas/ujian",
+  //   label: "Kontrol Ujian",
+  //   icon: <FontAwesomeIcon icon={Icon.Calendar} className="size-4" />,
+  // },
   {
     href: "/petugas/monitoring",
     label: "Monitoring Peserta",
@@ -20,6 +20,11 @@ const links = [
     href: "/petugas/paket",
     label: "Preview Paket Soal",
     icon: <FontAwesomeIcon icon={Icon.Folder} className="size-4" />,
+  },
+  {
+    href: "/petugas/laporan",
+    label: "Laporan",
+    icon: <FontAwesomeIcon icon={Icon.ChartColumn} className="size-4" />,
   },
   {
     href: "/petugas",

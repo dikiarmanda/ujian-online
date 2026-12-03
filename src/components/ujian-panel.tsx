@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { useDeferredValue, useMemo, useState, useEffect } from "react";
 import { DataTable } from "@/components/data-table";
+import { ExamStatusBadges } from "@/components/exam-status";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { Icon } from "@/lib/icons";
+import type { ExamScheduleStatus } from "@/lib/exam-schedule";
 import { api } from "@/lib/api";
 
 export type UjianRow = {
@@ -17,29 +19,11 @@ export type UjianRow = {
   questionCount: number;
   sessionCount: number;
   status: "DRAFT" | "PUBLISHED" | "ARCHIVED";
-  phase?: "NOT_STARTED" | "RUNNING" | "ENDED";
+  scheduleStatus: ExamScheduleStatus;
   jenjangGroups?: string[];
 };
 
 type StatusFilter = "ALL" | UjianRow["status"];
-
-const statusMeta: Record<
-  UjianRow["status"],
-  { label: string; className: string }
-> = {
-  DRAFT: { label: "Draf", className: "bg-page text-ink-muted" },
-  PUBLISHED: { label: "Terbit", className: "bg-brand-soft text-brand" },
-  ARCHIVED: { label: "Arsip", className: "bg-mark text-mark-ink" },
-};
-
-function StatusBadge({ status }: { status: UjianRow["status"] }) {
-  const meta = statusMeta[status];
-  return (
-    <span className={`inline-flex items-center rounded-md px-2 py-1 text-xs font-semibold ${meta.className}`}>
-      {meta.label}
-    </span>
-  );
-}
 
 export function UjianPanel({ exams }: { exams: UjianRow[] }) {
   const [query, setQuery] = useState("");
@@ -48,7 +32,6 @@ export function UjianPanel({ exams }: { exams: UjianRow[] }) {
   const [jenjang, setJenjang] = useState<string>("ALL");
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [bulkStatus, setBulkStatus] = useState<UjianRow["status"] | "">("");
-  const [bulkPhase, setBulkPhase] = useState<UjianRow["phase"] | "">("");
   const [bulkPending, setBulkPending] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const deferred = useDeferredValue(query.trim().toLowerCase());
@@ -117,7 +100,6 @@ export function UjianPanel({ exams }: { exams: UjianRow[] }) {
         body: {
           ids: Array.from(selectedIds),
           status: bulkStatus || undefined,
-          phase: bulkPhase || undefined,
         },
       });
       window.location.reload();
@@ -233,18 +215,9 @@ export function UjianPanel({ exams }: { exams: UjianRow[] }) {
                 <option value="PUBLISHED">Terbit</option>
                 <option value="ARCHIVED">Arsip</option>
               </select>
-              <select
-                value={bulkPhase}
-                onChange={(e) => setBulkPhase(e.target.value as UjianRow["phase"] | "")}
-                className="rounded-lg border border-line bg-page/60 px-3 py-1.5 text-sm text-ink focus:border-brand focus:bg-paper">
-                <option value="">Ubah phase...</option>
-                <option value="NOT_STARTED">Belum mulai</option>
-                <option value="RUNNING">Berjalan</option>
-                <option value="ENDED">Selesai</option>
-              </select>
               <button
                 onClick={handleBulkUpdate}
-                disabled={bulkPending || (!bulkStatus && !bulkPhase)}
+                disabled={bulkPending || !bulkStatus}
                 className="inline-flex min-h-[32px] items-center justify-center rounded-lg bg-brand px-3 text-xs font-semibold text-white shadow-sm transition hover:brightness-110 disabled:opacity-60">
                 {bulkPending ? "Memproses..." : "Terapkan"}
               </button>
@@ -282,7 +255,7 @@ export function UjianPanel({ exams }: { exams: UjianRow[] }) {
                 onChange={(e) => handleSelectOne(exam.id, e.target.checked)}
                 className="size-4 accent-[var(--color-brand)]"
               />,
-              <Link href={`/admin/ujian/${exam.id}`} className="font-semibold text-ink hover:text-brand">
+              <Link href={`/admin/ujian/${exam.id}`} className="font-semibold text-ink hover:text-brand max-w-[250px] truncate">
                 {exam.name} {exam.jenjangGroups && exam.jenjangGroups.length > 0 ? `(${exam.jenjangGroups.join(", ")})` : ""}
               </Link>,
               <span className="text-ink">{exam.competitionLevel}</span>,
@@ -290,7 +263,7 @@ export function UjianPanel({ exams }: { exams: UjianRow[] }) {
               <span className="font-digits tabular-nums text-ink">{exam.durationMinutes} menit</span>,
               <span className="font-digits tabular-nums text-ink">{exam.questionCount}</span>,
               <span className="font-digits tabular-nums text-ink">{exam.sessionCount}</span>,
-              <StatusBadge status={exam.status} />,
+              <ExamStatusBadges status={exam.status} scheduleStatus={exam.scheduleStatus} />,
               <div className="text-right">
                 <Link
                   href={`/admin/ujian/${exam.id}`}

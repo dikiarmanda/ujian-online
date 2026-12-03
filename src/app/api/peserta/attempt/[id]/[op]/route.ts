@@ -60,7 +60,9 @@ export async function POST(req: Request, ctx: Ctx) {
       return json({ ok: true, savedAt: new Date().toISOString() });
     }
     if (op === "selesai") {
+      console.log("[API] Finalizing attempt", attemptId, "for user", user.userId);
       await finalizeAttempt(attemptId, "SUBMITTED", user.userId, ip);
+      console.log("[API] Attempt finalized successfully", attemptId);
       return json({ ok: true });
     }
     if (op === "pelanggaran") {

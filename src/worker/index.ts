@@ -3,8 +3,19 @@ import { Worker } from "bullmq";
 import { assertRuntimeEnv } from "../server/env";
 import { flushAttempt } from "../server/attempts";
 import { createBullConnection } from "../server/redis";
+import { sweepExpiredAttempts } from "../server/sweeper";
 
 assertRuntimeEnv();
+
+const SWEEP_MS = 30_000;
+setInterval(() => {
+  sweepExpiredAttempts().catch((error) => {
+    console.error("Penyapu ujian gagal", error);
+  });
+}, SWEEP_MS);
+void sweepExpiredAttempts().catch((error) => {
+  console.error("Penyapu ujian gagal", error);
+});
 
 const worker = new Worker(
   "answer-flush",

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AdminShell } from "@/components/admin-shell";
 import { LaporanDetailPanel } from "@/components/laporan-detail-panel";
-import { PaginatedDataTable } from "@/components/data-table";
+import { DataTable } from "@/components/data-table";
 import { formatJakarta } from "@/lib/format";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { Icon } from "@/lib/icons";
@@ -13,6 +13,8 @@ import { RankButton } from "@/components/rank-button";
 import { SyncButton } from "@/components/sync-button";
 import { getOmbnPesertaCount } from "@/server/exams";
 import { CalculateAverageButton } from "@/components/calculate-average-button";
+import { ExamStatusBadges } from "@/components/exam-status";
+import { StatCard } from "@/components/stat-card";
 
 export const dynamic = "force-dynamic";
 
@@ -27,22 +29,8 @@ const violationLabel: Record<string, string> = {
   RIGHT_CLICK: "Klik kanan pada mouse",
   COPY_PASTE: "Copy/paste konten",
   TAB_SWITCH: "Pindah tab browser",
+  FULLSCREEN_EXIT: "Keluar dari mode layar penuh",
 };
-
-function StatCard({ label, value, hint }: { label: string; value: number | string; hint: string }) {
-  return (
-    <div className="rounded-xl border border-line/80 bg-paper p-4 shadow-sm">
-      <p className="text-[11px] font-semibold tracking-[0.08em] text-ink-muted uppercase">{label}</p>
-      <p className="mt-2 font-digits text-2xl font-semibold tracking-tight text-ink tabular-nums">{value.toLocaleString("id-ID")}</p>
-      <p className="mt-1 text-xs leading-snug text-ink-muted">{hint}</p>
-    </div>
-  );
-}
-
-function getSessionState(startsAt: Date, now: Date) {
-  if (now >= startsAt) return { label: "Berlangsung", className: "bg-brand-soft text-brand" };
-  return { label: "Mendatang", className: "bg-page text-ink-muted" };
-}
 
 export default async function LaporanDetailPage({ params }: { params: Promise<{ sessionId: string }> }) {
   const user = await requirePageUser(["ADMIN"]);
@@ -59,10 +47,7 @@ export default async function LaporanDetailPage({ params }: { params: Promise<{ 
   }
 
   const pesertaTerdaftar = await getOmbnPesertaCount(id);
-  const now = new Date();
-  const state = getSessionState(report.startsAt, now);
-  const attendancePct =
-    report.attendance.assigned > 0 ? Math.round((report.attendance.attended / report.attendance.assigned) * 100) : 0;
+  const attendancePct = report.attendance.assigned > 0 ? Math.round((report.attendance.attended / report.attendance.assigned) * 100) : 0;
   const finished = report.rows.filter((row) => row.status === "Selesai").length;
   const inProgress = report.rows.filter((row) => row.status === "Mengerjakan").length;
   const pendingGrading = report.rows.filter((row) => row.gradingStatus === "NOT_GRADED" || row.gradingStatus === "PARTIAL").length;
@@ -79,24 +64,19 @@ export default async function LaporanDetailPage({ params }: { params: Promise<{ 
 
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className={`inline-flex rounded-md px-2 py-1 text-xs font-semibold ${state.className}`}>{state.label}</span>
-                <span className="rounded-md bg-page px-2 py-1 text-xs font-semibold text-ink-muted">{report.durationMinutes} menit</span>
-              </div>
-              <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink">{report.examName} {report.jenjangGroups ? `(${JSON.parse(report.jenjangGroups ?? "[]").join(", ")})` : ""}</h1>
+              <ExamStatusBadges status={report?.status || "ARCHIVED"} scheduleStatus={report?.scheduleStatus || "TERJADWAL"} />
+              <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink">
+                {report.examName} {report.jenjangGroups ? `(${JSON.parse(report.jenjangGroups ?? "[]").join(", ")})` : ""}
+              </h1>
               <p className="mt-1.5 text-sm text-ink-muted">
-                Fase {report.phase} · {formatJakarta(report.startsAt)}
+                Tingkat {report.competitionLevel} · {report.durationMinutes} menit · Start {report.scheduleMode}
               </p>
-              <div className="flex flex-wrap gap-2">
-                <Link
-                  href={`/admin/ujian/${report.examId}`}
-                  className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line bg-paper px-4 text-sm font-semibold text-ink transition hover:border-brand hover:text-brand">
+              <div className="flex flex-wrap gap-2 mt-1">
+                <Link href={`/admin/ujian/${report.examId}`} className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line bg-paper px-4 text-sm font-semibold text-ink transition hover:border-brand hover:text-brand">
                   <FontAwesomeIcon icon={Icon.List} className="size-4 mr-2" />
                   Kelola ujian
                 </Link>
-                <a
-                  href={`/api/admin/laporan/${sessionId}/excel`}
-                  className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line bg-paper px-4 text-sm font-semibold text-ink transition hover:border-brand hover:text-brand">
+                <a href={`/api/admin/laporan/${sessionId}/excel`} className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line bg-paper px-4 text-sm font-semibold text-ink transition hover:border-brand hover:text-brand">
                   <FontAwesomeIcon icon={Icon.FileExcel} className="size-4 mr-2" />
                   Unduh Excel
                 </a>
@@ -118,17 +98,9 @@ export default async function LaporanDetailPage({ params }: { params: Promise<{ 
 
         <section aria-label="Ringkasan ujian" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <StatCard label="Peserta terdaftar" value={pesertaTerdaftar} hint="Total peserta mendaftar ujian ini" />
-          <StatCard
-            label="Kehadiran"
-            value={`${report.attendance.attended}/${report.attendance.assigned}`}
-            hint={`${attendancePct}% peserta hadir`}
-          />
+          <StatCard label="Kehadiran" value={`${report.attendance.attended}/${report.attendance.assigned}`} hint={`${attendancePct}% peserta hadir`} />
           <StatCard label="Selesai" value={finished} hint={inProgress ? `${inProgress} masih mengerjakan` : "Sudah mengirim jawaban"} />
-          <StatCard
-            label="Rata-rata Nilai Ujian"
-            value={report.averageScore ? Number(report.averageScore) : "—"}
-            hint="Rata-rata nilai ujian"
-          />
+          <StatCard label="Rata-rata Nilai Ujian" value={report.averageScore ? Number(report.averageScore) : "—"} hint="Rata-rata nilai ujian" />
         </section>
 
         <LaporanDetailPanel
@@ -156,17 +128,7 @@ export default async function LaporanDetailPage({ params }: { params: Promise<{ 
               <h2 className="text-lg font-semibold tracking-tight text-ink">Catatan pelanggaran</h2>
               <p className="mt-0.5 text-sm text-ink-muted">{report.violations.length} kejadian tercatat selama sesi.</p>
             </div>
-            <PaginatedDataTable
-              headers={["Nama", "Jenis", "Keterangan", "Soal", "Waktu"]}
-              rows={report.violations.map((item) => [
-                <span className="font-semibold text-ink">{item.name}</span>,
-                <span className="text-sm text-ink">{item.type}</span>,
-                <span className="text-sm text-ink">{violationLabel[item.type] || item.type}</span>,
-                <span className="text-sm text-ink-muted">{item.questionNumber != null ? `#${item.questionNumber}` : "—"}</span>,
-                <span className="text-xs text-ink-muted">{formatJakarta(item.occurredAt)}</span>,
-              ])}
-              searchPlaceholder="Cari nama atau jenis"
-            />
+            <DataTable headers={["Nama", "Jenis", "Keterangan", "Soal", "Waktu"]} rows={report.violations.map((item) => [<span className="font-semibold text-ink">{item.name}</span>, <span className="text-sm text-ink">{item.type}</span>, <span className="text-sm text-ink">{violationLabel[item.type] || item.type}</span>, <span className="text-sm text-ink-muted">{item.questionNumber != null ? `#${item.questionNumber}` : "—"}</span>, <span className="text-xs text-ink-muted">{formatJakarta(item.occurredAt)}</span>])} searchPlaceholder="Cari nama atau jenis" />
           </section>
         ) : null}
       </div>

@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { prisma } from "../src/server/db";
 import { applyPackageSnapshot } from "../src/server/packages";
-import { writeExamState } from "../src/server/exam-state";
+import { refreshExamCache } from "../src/server/exam-state";
 
 async function main() {
   const admin = await prisma.user.upsert({
@@ -94,6 +94,7 @@ async function main() {
 
   const startsAt = new Date(Date.now() + 30 * 60_000);
   const attendanceOpensAt = new Date(Date.now() - 30 * 60_000);
+  const endsAt = new Date(startsAt.getTime() + 90 * 60_000);
 
   let exam = await prisma.exam.findFirst({ where: { competitionId: 1, deletedAt: null } });
   if (!exam) {
@@ -103,7 +104,10 @@ async function main() {
         competitionId: 1,
         attendanceOpensAt,
         startsAt,
+        endsAt,
         durationMinutes: 60,
+        lateEntryMinutes: 10,
+        scheduleMode: "OTOMATIS",
         shuffleQuestions: false,
         shuffleOptions: false,
         status: "PUBLISHED",
@@ -121,10 +125,7 @@ async function main() {
     }
   }
 
-  await writeExamState(exam.id, {
-    phase: exam.phase,
-    startedAt: exam.startedAt?.toISOString() ?? null,
-  });
+  await refreshExamCache(exam.id);
 
   console.log("Data contoh siap. Masuk sebagai admin, petugas, atau peserta. Kata sandi apa saja (AUTH_DRIVER=mock).");
 }

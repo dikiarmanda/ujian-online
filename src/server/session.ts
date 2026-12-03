@@ -17,6 +17,9 @@ export type SessionRecord = {
   jenjangGroup?: JenjangGroup | null;
   /** Hanya untuk admin/petugas: array id competition yang bisa diakses */
   aksesLomba?: number[] | null;
+  schoolName?: string | null;
+  kabupaten?: string | null;
+  provinsi?: string | null;
 };
 
 function sessionKey(sid: string): string {

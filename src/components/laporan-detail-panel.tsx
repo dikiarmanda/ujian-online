@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { PaginatedDataTable } from "@/components/data-table";
+import { api } from "@/lib/api";
+import { DataTable } from "@/components/data-table";
 
 export type LaporanResultRow = {
   userId: number;
@@ -19,6 +20,66 @@ export type LaporanResultRow = {
   attemptId: number;
   rank: number | null;
 };
+
+function EndAttemptButton({ attemptId, name }: { attemptId: number; name: string }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <button
+        type="button"
+        disabled={pending}
+        className="rounded-lg border border-line px-2.5 py-1.5 text-xs font-semibold text-ink transition hover:border-brand hover:text-brand disabled:opacity-60"
+        onClick={() => {
+          if (!window.confirm(`Akhiri sesi ujian untuk ${name}? Peserta tidak dapat melanjutkan ujian setelah ini.`)) return;
+          setPending(true);
+          setError(null);
+          void api("/api/admin/akhiri-attempt", { body: { attemptId } })
+            .then(() => {
+              window.location.reload();
+            })
+            .catch((cause: unknown) => {
+              setError(cause instanceof Error ? cause.message : "Gagal mengakhiri sesi.");
+              setPending(false);
+            });
+        }}>
+        {pending ? "Mengakhiri…" : "Akhiri"}
+      </button>
+      {error && <p className="text-xs text-alert">{error}</p>}
+    </div>
+  );
+}
+
+function DeleteAttemptButton({ attemptId, name }: { attemptId: number; name: string }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <button
+        type="button"
+        disabled={pending}
+        className="rounded-lg border border-alert/30 px-2.5 py-1.5 text-xs font-semibold text-alert transition hover:bg-alert/5 disabled:opacity-60"
+        onClick={() => {
+          if (!window.confirm(`Hapus sesi ujian untuk ${name}? Tindakan ini TIDAK DAPAT dibatalkan dan akan menghapus semua data pengerjaan peserta.`)) return;
+          setPending(true);
+          setError(null);
+          void api("/api/admin/hapus-attempt", { body: { attemptId } })
+            .then(() => {
+              window.location.reload();
+            })
+            .catch((cause: unknown) => {
+              setError(cause instanceof Error ? cause.message : "Gagal menghapus sesi.");
+              setPending(false);
+            });
+        }}>
+        {pending ? "Menghapus…" : "Hapus"}
+      </button>
+      {error && <p className="text-xs text-alert">{error}</p>}
+    </div>
+  );
+}
 
 export type LaporanItemRow = {
   code: string;
@@ -120,8 +181,8 @@ export function LaporanDetailPanel({ rows, items }: { rows: LaporanResultRow[]; 
           </div>
         ) : (
           <div>
-          <PaginatedDataTable
-            headers={["Peringkat", "Peserta", "Status", "Otomatis", "Uraian", "Total", "Penilaian", "Pelanggaran"]}
+          <DataTable
+            headers={["Peringkat", "Peserta", "Status", "Total Nilai", "Penilaian", "Pelanggaran", "Aksi"]}
             rows={filtered.map((row) => [
               <span className="font-digits font-semibold tabular-nums text-ink">{row.rank ? `#${row.rank}` : "—"}</span>,
               <Link href={`/admin/laporan/peserta/${row.attemptId}`} className="block">
@@ -134,8 +195,6 @@ export function LaporanDetailPanel({ rows, items }: { rows: LaporanResultRow[]; 
               <span className={`inline-flex rounded-md px-2 py-1 text-xs font-semibold ${statusClass[row.status] ?? "bg-page text-ink-muted"}`}>
                 {row.status}
               </span>,
-              <span className="font-digits tabular-nums text-ink">{row.mcScore || "—"}</span>,
-              <span className="font-digits tabular-nums text-ink">{row.essayScore || "—"}</span>,
               <span className="font-digits font-semibold tabular-nums text-ink">{row.totalScore || "—"}</span>,
               row.gradingStatus ? (
                 <span
@@ -153,6 +212,10 @@ export function LaporanDetailPanel({ rows, items }: { rows: LaporanResultRow[]; 
                 ) : (
                   <span className="text-ink-muted">0</span>
                 )}
+              </div>,
+              <div className="flex gap-1">
+                {row.status === "Mengerjakan" && <EndAttemptButton attemptId={row.attemptId} name={row.name} />}
+                <DeleteAttemptButton attemptId={row.attemptId} name={row.name} />
               </div>,
             ])}
             searchPlaceholder="Cari nama atau nomor"
@@ -173,7 +236,7 @@ export function LaporanDetailPanel({ rows, items }: { rows: LaporanResultRow[]; 
             <p className="mt-1 text-xs text-ink-muted">Analisis muncul setelah ada soal otomatis dan peserta selesai mengerjakan.</p>
           </div>
         ) : (
-          <PaginatedDataTable
+          <DataTable
             headers={["Soal", "Persentase", "Benar", "Salah", "Total"]}
             rows={groupedItems.map((item) => [
               <span className="font-semibold text-ink">{item.question}</span>,

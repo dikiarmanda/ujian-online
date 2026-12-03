@@ -13,5 +13,6 @@ export function createMariaDbAdapter(databaseUrl: string, poolSize: number) {
     allowPublicKeyRetrieval: true,
     idleTimeout: 300,
     connectTimeout: 5_000,
+    timezone: "Z",
   });
 }

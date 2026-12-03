@@ -51,6 +51,7 @@ export function MonitoringFilterForm({ exams, selectedId }: { exams: ExamOption[
       const el = formRef.current.querySelector<HTMLSelectElement>("select.js-select2");
       if (!el) return;
       const $el = $(el) as unknown as JQuerySelect2;
+      el.style.display = "none";
       $el.select2({
         width: "100%",
         allowClear: false,

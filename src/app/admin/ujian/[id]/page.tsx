@@ -2,7 +2,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AdminShell } from "@/components/admin-shell";
 import { ExamControlButtons, DeleteExamButton, DeletePackageButton } from "@/components/admin-forms";
-import { formatJakarta } from "@/lib/format";
+import { ExamScheduleBadge, ExamStatusBadges } from "@/components/exam-status";
+import { StatCard } from "@/components/stat-card";
+import { formatJakarta, formatJakartaDateTimeLocal } from "@/lib/format";
+import { asExamClock, getExamStatus } from "@/lib/exam-schedule";
 import { getExamParticipantCounts } from "@/server/exams";
 import { requirePageUser } from "@/server/current-user";
 import { prisma } from "@/server/db";
@@ -15,28 +18,6 @@ function truncateText(text: string, maxLength: number): string {
 }
 
 export const dynamic = "force-dynamic";
-
-const statusMeta = {
-  DRAFT: { label: "Draf", className: "bg-page text-ink-muted" },
-  PUBLISHED: { label: "Terbit", className: "bg-brand-soft text-brand" },
-  ARCHIVED: { label: "Arsip", className: "bg-mark text-mark-ink" },
-} as const;
-
-const phaseMeta = {
-  NOT_STARTED: { label: "Belum mulai", className: "bg-page text-ink-muted" },
-  RUNNING: { label: "Berjalan", className: "bg-brand-soft text-brand" },
-  ENDED: { label: "Selesai", className: "bg-brand text-white" },
-} as const;
-
-function StatCard({ label, value, hint }: { label: string; value: string | number; hint: string }) {
-  return (
-    <div className="rounded-xl border border-line/80 bg-paper p-4 shadow-sm">
-      <p className="text-[11px] font-semibold tracking-[0.08em] text-ink-muted uppercase">{label}</p>
-      <p className="mt-2 font-digits text-2xl font-semibold tracking-tight text-ink tabular-nums">{value}</p>
-      <p className="mt-1 text-xs leading-snug text-ink-muted">{hint}</p>
-    </div>
-  );
-}
 
 export default async function UjianDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requirePageUser(["ADMIN", "GRADER"]);
@@ -69,8 +50,7 @@ export default async function UjianDetailPage({ params }: { params: Promise<{ id
   );
   const packageUsageMap = new Map(packageUsage.map((p) => [p.packageId, p.usedInExams]));
   const counts = await getExamParticipantCounts(exam.id);
-  const status = statusMeta[exam.status];
-  const phase = phaseMeta[exam.phase];
+  const scheduleStatus = getExamStatus(asExamClock(exam), new Date());
 
   return (
     <AdminShell name={user.name} current="/admin/ujian">
@@ -85,15 +65,11 @@ export default async function UjianDetailPage({ params }: { params: Promise<{ id
 
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className={`inline-flex items-center rounded-md px-2 py-1 text-xs font-semibold ${status.className}`}>{status.label}</span>
-                <span className={`inline-flex items-center rounded-md px-2 py-1 text-xs font-semibold ${phase.className}`}>{phase.label}</span>
-              </div>
+              <ExamStatusBadges status={exam.status} scheduleStatus={scheduleStatus} />
               <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink">{exam.name} {exam.jenjangGroups && exam.jenjangGroups.length > 0 ? `(${JSON.parse(exam.jenjangGroups).join(", ")})` : ""}</h1>
               <p className="mt-1.5 text-sm text-ink-muted">
-                Tingkat {exam.competitionLevel} · {exam.durationMinutes} menit · absensi {formatJakarta(exam.attendanceOpensAt)}
+                Tingkat {exam.competitionLevel} · {exam.durationMinutes} menit · Start {exam.scheduleMode}
               </p>
-              <p className="mt-1 text-sm text-ink-muted">Rencana {formatJakarta(exam.startsAt)}</p>
             </div>
             {user.role === "ADMIN" ? (
               <div className="flex gap-2">
@@ -114,11 +90,47 @@ export default async function UjianDetailPage({ params }: { params: Promise<{ id
           <StatCard label="Selesai" value={counts.finished} hint="Sudah kirim / waktu habis" />
         </section>
 
+        <section aria-label="Jadwal ujian" className="rounded-xl border border-line/80 bg-paper p-5 shadow-sm sm:p-6">
+          <h2 className="text-lg font-semibold tracking-tight text-ink">Jadwal</h2>
+          <p className="mt-0.5 text-sm text-ink-muted">Waktu dalam WIB. Jam mulai adalah jadwal rencana.</p>
+          <dl className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="rounded-xl bg-page/80 px-4 py-3">
+              <dt className="text-[11px] font-semibold tracking-[0.08em] text-ink-muted uppercase">Absensi dibuka</dt>
+              <dd className="mt-1.5 text-sm font-semibold text-ink">{formatJakarta(exam.attendanceOpensAt)}</dd>
+            </div>
+            <div className="rounded-xl bg-page/80 px-4 py-3">
+              <dt className="text-[11px] font-semibold tracking-[0.08em] text-ink-muted uppercase">Mulai</dt>
+              <dd className="mt-1.5 text-sm font-semibold text-ink">{formatJakarta(exam.startsAt)}</dd>
+            </div>
+            <div className="rounded-xl bg-page/80 px-4 py-3">
+              <dt className="text-[11px] font-semibold tracking-[0.08em] text-ink-muted uppercase">Selesai</dt>
+              <dd className="mt-1.5 text-sm font-semibold text-ink">{formatJakarta(exam.endsAt)}</dd>
+            </div>
+            <div className="rounded-xl bg-page/80 px-4 py-3">
+              <dt className="text-[11px] font-semibold tracking-[0.08em] text-ink-muted uppercase">Batas masuk</dt>
+              <dd className="mt-1.5 text-sm font-semibold text-ink">{exam.lateEntryMinutes == null ? "Sampai jam selesai" : `${exam.lateEntryMinutes} menit`}</dd>
+              <dd className="mt-1 text-xs text-ink-muted">{exam.lateEntryMinutes == null ? "Peserta boleh masuk sampai ujian tutup" : exam.scheduleMode === "MANUAL" ? "Dihitung setelah tombol Mulai" : "Setelah jadwal mulai"}</dd>
+            </div>
+          </dl>
+        </section>
+
         <section className="rounded-xl border border-line/80 bg-paper p-5 shadow-sm sm:p-6">
-          <h2 className="text-lg font-semibold tracking-tight text-ink">Kontrol Ujian</h2>
-          <p className="mt-0.5 text-sm text-ink-muted">MULAI membuka gerbang soal. SELESAI menutup semua pengerjaan terbuka.</p>
-          <div className="mt-4">
-            <ExamControlButtons examId={exam.id} phase={exam.phase} status={exam.status} startsAt={exam.startsAt} />
+          <h2 className="text-lg font-semibold tracking-tight text-ink">Jadwal dan override</h2>
+          <p className="mt-0.5 text-sm text-ink-muted">Ujian otomatis mengikuti jam server. Override wajib beralasan dan tercatat.</p>
+          <div className="mt-1">
+            {user.role === "ADMIN" ? (
+              <ExamControlButtons
+                examId={exam.id}
+                publishStatus={exam.status}
+                scheduleStatus={scheduleStatus}
+                scheduleMode={exam.scheduleMode}
+                startsAtLocal={formatJakartaDateTimeLocal(exam.startsAt)}
+              />
+            ) : (
+              <p className="flex flex-wrap items-center gap-2 text-sm text-ink-muted">
+                Status saat ini <ExamScheduleBadge status={scheduleStatus} />
+              </p>
+            )}
           </div>
         </section>
 

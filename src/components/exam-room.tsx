@@ -41,6 +41,7 @@ type ExamStore = {
   setIndex: (index: number) => void;
   patchAnswer: (questionId: number, patch: Partial<AnswerSnapshot>) => void;
   setSaveState: (saveState: SaveState) => void;
+  clearAnswer: (questionId: number) => void;
 };
 
 function emptyAnswer(): AnswerSnapshot {
@@ -63,6 +64,13 @@ export function ExamRoom({ initial }: { initial: ExamInitial }) {
             },
           })),
         setSaveState: (saveState) => set({ saveState }),
+        clearAnswer: (questionId) =>
+          set((state) => ({
+            answers: {
+              ...state.answers,
+              [questionId]: emptyAnswer(),
+            },
+          })),
       })),
     [initial.answers, initial.lastQuestionIndex, initial.questions.length],
   );
@@ -77,6 +85,7 @@ export function ExamRoom({ initial }: { initial: ExamInitial }) {
   const [done, setDone] = useState(false);
   const [warning, setWarning] = useState<string | null>(null);
   const [announced, setAnnounced] = useState<"10" | "5" | null>(null);
+  const [clearing, setClearing] = useState(false);
   const expired = useRef(false);
   const question = initial.questions[index];
   const stats = countAnswerStats(
@@ -232,7 +241,7 @@ export function ExamRoom({ initial }: { initial: ExamInitial }) {
           const doubtful = Boolean(state?.isDoubtful);
           const current = itemIndex === index;
           return (
-            <button key={item.id} type="button" aria-label={`Soal ${itemIndex + 1}${doubtful ? ", ragu-ragu" : filled ? ", terjawab" : ", belum dijawab"}`} onClick={() => void goTo(itemIndex)} className={`relative flex h-11 items-center justify-center rounded-md font-digits text-sm ${doubtful ? "border border-mark-edge bg-mark text-mark-ink" : filled ? "bg-brand text-white" : "border border-line-strong bg-paper"} ${current ? "ring-2 ring-brand ring-offset-2" : ""}`}>
+            <button key={item.id} type="button" aria-label={`Soal ${itemIndex + 1}${doubtful ? ", ragu-ragu" : filled ? ", terjawab" : ", belum dijawab"}`} onClick={() => void goTo(itemIndex)} className={`relative flex h-11 items-center justify-center rounded-md font-digits text-sm cursor-pointer ${doubtful ? "border border-mark-edge bg-mark text-mark-ink" : filled ? "bg-brand text-white" : "border border-line-strong bg-paper"} ${current ? "ring-2 ring-brand ring-offset-2" : ""}`}>
               {itemIndex + 1}
               {filled && !doubtful ? <span className="absolute right-1 bottom-0 text-xs">✓</span> : null}
               {doubtful ? <span className="absolute top-0 right-1 text-xs">⚑</span> : null}
@@ -328,13 +337,13 @@ export function ExamRoom({ initial }: { initial: ExamInitial }) {
             <textarea className="mt-6 min-h-48 w-full text-base" value={answer.essayText ?? ""} onChange={(event) => useExam.getState().patchAnswer(question.id, { essayText: event.target.value })} />
           )}
           <div className="mt-6 flex flex-wrap gap-2">
-            <button type="button" className="min-h-11 rounded-md border border-line-strong px-4 flex items-center gap-2 disabled:opacity-40" disabled={index === 0} onClick={() => void goTo(index - 1)}>
+            <button type="button" className="min-h-11 rounded-md border border-line-strong px-4 flex items-center gap-2 disabled:opacity-40 cursor-pointer" disabled={index === 0} onClick={() => void goTo(index - 1)}>
               <FontAwesomeIcon icon={Icon.ArrowLeft} className="w-5 h-5" />
               Sebelumnya
             </button>
             <button
               type="button"
-              className={`min-h-11 rounded-md border px-4 flex items-center gap-2 ${answer.isDoubtful ? "border-mark-edge bg-mark text-mark-ink" : "border-line-strong"}`}
+              className={`min-h-11 rounded-md border px-4 flex items-center gap-2 cursor-pointer ${answer.isDoubtful ? "border-mark-edge bg-mark text-mark-ink" : "border-line-strong"}`}
               onClick={() => {
                 useExam.getState().patchAnswer(question.id, { isDoubtful: !answer.isDoubtful });
                 void persist(question.id);
@@ -342,7 +351,16 @@ export function ExamRoom({ initial }: { initial: ExamInitial }) {
               <FontAwesomeIcon icon={Icon.QuestionCircle} className="w-5 h-5" />
               Tandai ragu-ragu
             </button>
-            <button type="button" className="min-h-11 rounded-md bg-brand px-4 font-semibold text-white hover:brightness-110 flex items-center gap-2 disabled:opacity-40" disabled={index === initial.questions.length - 1} onClick={() => void goTo(index + 1)}>
+            <button
+              type="button"
+              className="min-h-11 rounded-md border border-alert px-4 flex items-center gap-2 text-alert hover:bg-alert/10 cursor-pointer"
+              onClick={() => {
+                setClearing(true);
+              }}>
+              <FontAwesomeIcon icon={Icon.Trash} className="w-5 h-5" />
+              Hapus jawaban
+            </button>
+            <button type="button" className="min-h-11 rounded-md bg-brand px-4 font-semibold text-white hover:brightness-110 flex items-center gap-2 disabled:opacity-40 cursor-pointer" disabled={index === initial.questions.length - 1} onClick={() => void goTo(index + 1)}>
               Berikutnya
               <FontAwesomeIcon icon={Icon.ArrowRight} className="w-5 h-5" />
             </button>
@@ -392,6 +410,28 @@ export function ExamRoom({ initial }: { initial: ExamInitial }) {
               }}>
               Kembali ke ujian
             </button>
+          </div>
+        </div>
+      ) : null}
+      {clearing ? (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-ink/40 p-4">
+          <div className="max-w-md rounded-md bg-paper p-6 shadow-overlay" role="dialog" aria-modal="true">
+            <p>Apakah Anda yakin ingin menghapus jawaban soal ini?</p>
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                className="min-h-11 rounded-md border border-alert px-4 font-semibold text-alert hover:bg-alert/10"
+                onClick={() => {
+                  useExam.getState().clearAnswer(question.id);
+                  void persist(question.id);
+                  setClearing(false);
+                }}>
+                Ya, hapus
+              </button>
+              <button type="button" className="min-h-11 rounded-md border border-line-strong px-4" onClick={() => setClearing(false)}>
+                Batal
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

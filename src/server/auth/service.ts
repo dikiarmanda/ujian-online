@@ -13,11 +13,6 @@ import { redis } from "../redis";
 import { createSession, resetUserSession } from "../session";
 import { log } from "console";
 
-function getWIBDate(): Date {
-  // Server sudah set TZ=Asia/Jakarta, jadi Date.now() sudah WIB
-  return new Date();
-}
-
 const loginSchema = z.object({
   identity: z.string().trim().min(1, "Isi identitas.").max(100),
   password: z.string().min(1, "Isi kata sandi.").max(200),
@@ -36,6 +31,9 @@ type Account = {
   competitionId: number | null;
   jenjangGroup: JenjangGroup | null;
   aksesLomba: number[] | null;
+  schoolName: string | null;
+  kabupaten: string | null;
+  provinsi: string | null;
 };
 
 function failureKey(kind: "id" | "ip", value: string): string {
@@ -94,7 +92,7 @@ async function findPeserta(identity: string, password: string): Promise<Account>
       nisn: true,
       nama_kelompok: true,
       competition_id: true,
-      schools: { select: { nama_sekolah: true, tingkat: true } },
+      schools: { select: { nama_sekolah: true, tingkat: true, kabupaten_kota: true, provinsi: true } },
     },
   });
   console.log("[LOGIN] Peserta found:", !!row, "Has password:", !!row?.password, "Has school:", !!row?.schools);
@@ -124,6 +122,9 @@ async function findPeserta(identity: string, password: string): Promise<Account>
     competitionId: Number(row.competition_id),
     jenjangGroup,
     aksesLomba: null,
+    schoolName: row.schools.nama_sekolah || null,
+    kabupaten: row.schools.kabupaten_kota || null,
+    provinsi: row.schools.provinsi || null,
   };
 }
 
@@ -203,6 +204,9 @@ async function findAdmin(identity: string, password: string): Promise<Account> {
     competitionId: null,
     jenjangGroup: null,
     aksesLomba,
+    schoolName: null,
+    kabupaten: null,
+    provinsi: null,
   };
 }
 
@@ -212,6 +216,7 @@ async function saveProfile(account: Account) {
     const owner = await prisma.user.findUnique({ where: { nisn } });
     if (owner && owner.externalId !== account.externalId) nisn = undefined;
   }
+  const isParticipant = account.role === "PARTICIPANT";
   return prisma.user.upsert({
     where: { externalId: account.externalId },
     create: {
@@ -221,7 +226,12 @@ async function saveProfile(account: Account) {
       role: account.role,
       groupName: account.groupName,
       nisn: nisn ?? null,
-      lastSyncedAt: getWIBDate(),
+      ...(isParticipant ? {
+        schoolName: account.schoolName,
+        kabupaten: account.kabupaten,
+        provinsi: account.provinsi,
+      } : {}),
+      lastSyncedAt: new Date(),
     },
     update: {
       identity: account.identity,
@@ -229,8 +239,13 @@ async function saveProfile(account: Account) {
       role: account.role,
       groupName: account.groupName,
       ...(nisn !== undefined ? { nisn } : {}),
+      ...(isParticipant ? {
+        schoolName: account.schoolName,
+        kabupaten: account.kabupaten,
+        provinsi: account.provinsi,
+      } : {}),
       isActive: true,
-      lastSyncedAt: getWIBDate(),
+      lastSyncedAt: new Date(),
     },
   });
 }
@@ -248,6 +263,9 @@ async function findMockAccount(identity: string): Promise<Account | null> {
       competitionId: null,
       jenjangGroup: null,
       aksesLomba: null,
+      schoolName: null,
+      kabupaten: null,
+      provinsi: null,
     };
   }
   if (key === "petugas") {
@@ -261,6 +279,9 @@ async function findMockAccount(identity: string): Promise<Account | null> {
       competitionId: null,
       jenjangGroup: null,
       aksesLomba: null,
+      schoolName: null,
+      kabupaten: null,
+      provinsi: null,
     };
   }
   if (key === "peserta" || key === "beban") {
@@ -274,6 +295,9 @@ async function findMockAccount(identity: string): Promise<Account | null> {
       competitionId: 1,
       jenjangGroup: "SMP",
       aksesLomba: null,
+      schoolName: "SMP Contoh",
+      kabupaten: "Kabupaten Contoh",
+      provinsi: "Provinsi Contoh",
     };
   }
   return null;
@@ -346,6 +370,11 @@ export async function loginUser(input: unknown, ipAddress: string) {
     competitionId: account.competitionId,
     jenjangGroup: account.jenjangGroup,
     aksesLomba: account.aksesLomba,
+    ...(user.role === "PARTICIPANT" ? {
+      schoolName: account.schoolName,
+      kabupaten: account.kabupaten,
+      provinsi: account.provinsi,
+    } : {}),
   });
   console.log("[LOGIN] Session created - Session ID:", sid, "User ID:", user.id);
   await writeAudit({
@@ -362,7 +391,7 @@ export async function loginUser(input: unknown, ipAddress: string) {
     msg: `Masuk sebagai ${user.name}`,
   });
   console.log("[LOGIN] Login successful - User:", user.name, "Role:", user.role);
-  return { sid, role: user.role, name: user.name };
+  return { sid, role: user.role, name: user.name, userId: user.id };
 }
 
 export async function revokeUserSession(actorId: number, userId: number, ipAddress: string) {

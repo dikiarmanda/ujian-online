@@ -1,18 +1,13 @@
 import { prisma } from "./db";
 import { AppError } from "./errors";
 import { ombn } from "./ombn-db";
+import { getExamStatus } from "@/lib/exam-schedule";
+import { asExamClock } from "@/lib/exam-schedule";
 
 export async function examReport(examId: number) {
   const exam = await prisma.exam.findUnique({
     where: { id: examId },
-    select: {
-      id: true,
-      name: true,
-      startsAt: true,
-      phase: true,
-      durationMinutes: true,
-      averageScore: true,
-      jenjangGroups: true,
+    include: {
       packages: {
         include: { questions: { include: { question: true }, orderBy: { sortOrder: "asc" } } },
       },
@@ -86,6 +81,7 @@ export async function examReport(examId: number) {
     })),
   );
   const attended = exam.attempts.filter((a) => a.attendedAt).length;
+  const scheduleStatus = getExamStatus(asExamClock(exam), new Date());
   return {
     examId: exam.id,
     examName: exam.name,
@@ -93,6 +89,10 @@ export async function examReport(examId: number) {
     startsAt: exam.startsAt,
     phase: exam.phase,
     durationMinutes: exam.durationMinutes,
+    status: exam.status,
+    scheduleStatus,
+    competitionLevel: exam.competitionLevel,
+    scheduleMode: exam.scheduleMode,
     averageScore: exam.averageScore,
     rows,
     items,
@@ -175,14 +175,14 @@ export async function reportPdf(report: Awaited<ReturnType<typeof examReport>>):
     if (!date) return "-";
     const d = new Date(date);
     if (isNaN(d.getTime())) return "-";
-    return d.toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" });
+    return d.toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Jakarta" });
   };
 
   const formatTime = (date: Date | string | null | undefined) => {
     if (!date) return "-";
     const d = new Date(date);
     if (isNaN(d.getTime())) return "-";
-    return d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+    return d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" });
   };
 
   const stripHtml = (html: string) => {
@@ -465,7 +465,7 @@ export async function reportPdf(report: Awaited<ReturnType<typeof examReport>>):
         String(rowNum + 1),
         violation.name,
         getViolationDescription(violation.type),
-        new Date(violation.occurredAt).toLocaleString("id-ID"),
+        new Date(violation.occurredAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" }),
         String(violation.questionNumber || "-"),
       ];
 
@@ -500,7 +500,7 @@ export async function reportPdf(report: Awaited<ReturnType<typeof examReport>>):
 
   // Footer
   doc.fontSize(8).font("Helvetica").fillColor(colors.gray).text(
-    `Laporan dibuat otomatis oleh Sistem Ujian Online • ${new Date().toLocaleString("id-ID")}`,
+    `Laporan dibuat otomatis oleh Sistem Ujian Online • ${new Date().toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })}`,
     40,
     560,
     { align: "center" }
@@ -572,6 +572,7 @@ export async function attemptReport(attemptId: number) {
       answerText,
       correctAnswer,
       gradingNote: answer?.gradingNote ?? null,
+      answerId: answer?.id ?? null,
     };
   });
 

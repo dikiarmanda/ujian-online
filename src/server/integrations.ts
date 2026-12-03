@@ -1,4 +1,5 @@
 import { Prisma, type ExamStatus } from "@/generated/prisma/client";
+import { asExamClock, getExamStatus, legacyPhase } from "@/lib/exam-schedule";
 import { keyHashesMatch, keyPrefix } from "./api-keys";
 import { prisma } from "./db";
 import { prismaReadonly } from "./db-readonly";
@@ -15,11 +16,6 @@ import {
 } from "./integration-rules";
 import { redis } from "./redis";
 import { clientIp } from "./session";
-
-function getWIBDate(): Date {
-  // Server sudah set TZ=Asia/Jakarta, jadi Date.now() sudah WIB
-  return new Date();
-}
 
 const EXAM_BLOCK_KEY = "integration:exam-block";
 const DUMMY_KEY_HASH = "0".repeat(64);
@@ -97,8 +93,7 @@ async function authenticate(req: Request): Promise<ApiActor> {
       })
     : null;
   const matched = keyHashesMatch(row?.keyHash ?? DUMMY_KEY_HASH, token || "invalid");
-  const wibOffset = 7 * 60 * 60 * 1000; // GMT+7 in milliseconds
-  const expired = Boolean(row?.expiresAt && row.expiresAt.getTime() <= Date.now() + wibOffset);
+  const expired = Boolean(row?.expiresAt && row.expiresAt.getTime() <= Date.now());
   if (!row || !matched || row.revokedAt || expired || row.client.status !== "ACTIVE" || row.client.revokedAt) {
     throw new IntegrationError("UNAUTHENTICATED", "API key hilang atau tidak valid.", 401);
   }
@@ -137,7 +132,7 @@ async function assertRateLimit(actor: ApiActor, ipAddress: string): Promise<void
 
 async function assertNoActiveExam(): Promise<void> {
   if (!env().integrationBlockDuringExam) return;
-  const now = getWIBDate();
+  const now = new Date();
   const cached = await redis.get(EXAM_BLOCK_KEY);
   if (cached != null) {
     const until = Number(cached);
@@ -153,10 +148,20 @@ async function assertNoActiveExam(): Promise<void> {
     if (!until) return;
   }
   const exam = await prismaReadonly.exam.findFirst({
-    where: { phase: "RUNNING" },
-    select: { id: true },
+    where: {
+      deletedAt: null,
+      status: "PUBLISHED",
+      endedAt: null,
+      endsAt: { gt: now },
+      OR: [
+        { scheduleMode: "OTOMATIS", startsAt: { lte: now } },
+        { scheduleMode: "MANUAL", phase: "RUNNING" },
+      ],
+    },
+    select: { id: true, endsAt: true },
   });
-  await redis.set(EXAM_BLOCK_KEY, exam ? String(Date.now() + 30 * 60 * 1000) : "0", "EX", 30);
+  const blockUntil = exam ? Math.min(exam.endsAt.getTime(), now.getTime() + 30 * 60 * 1000) : 0;
+  await redis.set(EXAM_BLOCK_KEY, exam ? String(blockUntil) : "0", "EX", 30);
   if (exam) {
     throw new IntegrationError(
       "EXAM_IN_PROGRESS",
@@ -186,7 +191,7 @@ async function recordAccess(req: Request, actor: ApiActor, statusCode: number, s
       console.error("Log akses API gagal", error);
     });
   await prisma.apiKey
-    .update({ where: { id: actor.keyId }, data: { lastUsedAt: getWIBDate() } })
+    .update({ where: { id: actor.keyId }, data: { lastUsedAt: new Date() } })
     .catch(() => undefined);
 }
 
@@ -297,22 +302,35 @@ export async function listIntegrationExams(actor: ApiActor, url: URL) {
       id: true,
       name: true,
       startsAt: true,
+      endsAt: true,
+      attendanceOpensAt: true,
       status: true,
       phase: true,
+      scheduleMode: true,
       durationMinutes: true,
+      lateEntryMinutes: true,
+      startedAt: true,
+      endedAt: true,
       competitionId: true,
     },
   });
+  const now = new Date();
   return {
-    data: exams.map((exam) => ({
-      id: exam.id,
-      name: exam.name,
-      competitionId: exam.competitionId,
-      startsAt: exam.startsAt.toISOString(),
-      status: exam.status,
-      phase: exam.phase,
-      durationMinutes: exam.durationMinutes,
-    })),
+    data: exams.map((exam) => {
+      const scheduleStatus = getExamStatus(asExamClock(exam), now);
+      return {
+        id: exam.id,
+        name: exam.name,
+        competitionId: exam.competitionId,
+        startsAt: exam.startsAt.toISOString(),
+        endsAt: exam.endsAt.toISOString(),
+        status: exam.status,
+        phase: legacyPhase(scheduleStatus),
+        scheduleStatus,
+        scheduleMode: exam.scheduleMode,
+        durationMinutes: exam.durationMinutes,
+      };
+    }),
   };
 }
 
@@ -321,17 +339,33 @@ export async function listIntegrationSessions(actor: ApiActor, examId: number) {
   await assertExamAccess(actor, examId);
   const exam = await prismaReadonly.exam.findUnique({
     where: { id: examId },
-    select: { id: true, name: true, startsAt: true, attendanceOpensAt: true, phase: true },
+    select: {
+      id: true,
+      name: true,
+      startsAt: true,
+      endsAt: true,
+      attendanceOpensAt: true,
+      status: true,
+      phase: true,
+      scheduleMode: true,
+      durationMinutes: true,
+      lateEntryMinutes: true,
+      startedAt: true,
+      endedAt: true,
+    },
   });
   if (!exam) throw new IntegrationError("NOT_FOUND", "Ujian tidak ditemukan.", 404);
+  const scheduleStatus = getExamStatus(asExamClock(exam), new Date());
   return {
     data: [
       {
         id: exam.id,
         name: exam.name,
         startsAt: exam.startsAt.toISOString(),
+        endsAt: exam.endsAt.toISOString(),
         attendanceOpensAt: exam.attendanceOpensAt.toISOString(),
-        phase: exam.phase,
+        phase: legacyPhase(scheduleStatus),
+        scheduleStatus,
       },
     ],
   };

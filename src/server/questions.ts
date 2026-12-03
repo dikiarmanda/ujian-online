@@ -9,11 +9,6 @@ import { redis } from "./redis";
 import { assertUploadPath, sanitizeRichText } from "./rich-text";
 import { validateDeleteOrDeactivateQuestion, validateUpdatePackage } from "./validation";
 
-function getWIBDate(): Date {
-  // Server sudah set TZ=Asia/Jakarta, jadi Date.now() sudah WIB
-  return new Date();
-}
-
 const optionSchema = z.object({
   label: z.string().trim().min(1).max(5),
   body: z.string().trim().min(1),
@@ -199,7 +194,7 @@ export async function updateQuestion(id: number, input: unknown, actorId: number
 
 export async function deleteQuestion(id: number, actorId: number, ipAddress?: string) {
   await validateDeleteOrDeactivateQuestion(id);
-  await prisma.question.update({ where: { id }, data: { deletedAt: getWIBDate() } });
+  await prisma.question.update({ where: { id }, data: { deletedAt: new Date() } });
   await writeAudit({ userId: actorId, action: "DELETE_QUESTION", entityType: "question", entityId: id, ipAddress });
 }
 
@@ -258,7 +253,7 @@ export async function bulkDeleteQuestions(ids: number[], actorId: number, ipAddr
   }
   await prisma.question.updateMany({
     where: { id: { in: ids } },
-    data: { deletedAt: getWIBDate() },
+    data: { deletedAt: new Date() },
   });
   for (const id of ids) {
     await writeAudit({
