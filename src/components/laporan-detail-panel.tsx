@@ -19,6 +19,8 @@ export type LaporanResultRow = {
   violations: number;
   attemptId: number;
   rank: number | null;
+  durationMinutes: number | null;
+  remainingMinutes: number | null;
 };
 
 function EndAttemptButton({ attemptId, name }: { attemptId: number; name: string }) {
@@ -182,7 +184,7 @@ export function LaporanDetailPanel({ rows, items }: { rows: LaporanResultRow[]; 
         ) : (
           <div>
           <DataTable
-            headers={["Peringkat", "Peserta", "Status", "Total Nilai", "Penilaian", "Pelanggaran", "Aksi"]}
+            headers={["Peringkat", "Peserta", "Status", "Total Nilai", "Penilaian", "Pelanggaran", "Waktu Pengerjaan", "Sisa Waktu", "Aksi"]}
             rows={filtered.map((row) => [
               <span className="font-digits font-semibold tabular-nums text-ink">{row.rank ? `#${row.rank}` : "—"}</span>,
               <Link href={`/admin/laporan/peserta/${row.attemptId}`} className="block">
@@ -213,6 +215,10 @@ export function LaporanDetailPanel({ rows, items }: { rows: LaporanResultRow[]; 
                   <span className="text-ink-muted">0</span>
                 )}
               </div>,
+              <span className="font-digits tabular-nums text-ink">{row.durationMinutes != null ? `${row.durationMinutes} menit` : "—"}</span>,
+              <span className={`font-digits tabular-nums ${row.remainingMinutes != null && row.remainingMinutes <= 5 ? "text-alert font-semibold" : "text-ink"}`}>
+                {row.remainingMinutes != null ? `${row.remainingMinutes} menit` : "—"}
+              </span>,
               <div className="flex gap-1">
                 {row.status === "Mengerjakan" && <EndAttemptButton attemptId={row.attemptId} name={row.name} />}
                 <DeleteAttemptButton attemptId={row.attemptId} name={row.name} />

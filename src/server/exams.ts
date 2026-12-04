@@ -25,7 +25,7 @@ const createExamSchema = z.object({
   startsAt: z.string(),
   endsAt: z.string(),
   durationMinutes: z.number().int().positive().max(600),
-  lateEntryMinutes: lateEntrySchema.default(10),
+  lateEntryMinutes: lateEntrySchema.default(0),
   scheduleMode: z.enum(["OTOMATIS", "MANUAL"]).default("OTOMATIS"),
   shuffleQuestions: z.boolean().default(true),
   shuffleOptions: z.boolean().default(true),

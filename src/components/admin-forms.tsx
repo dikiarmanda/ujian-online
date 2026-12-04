@@ -603,13 +603,29 @@ export function ExamForm({
   const [startAt, setStartAt] = useState(initialData?.startsAt ?? "");
   const [endAt, setEndAt] = useState(initialData?.endsAt ?? "");
   const [duration, setDuration] = useState(String(initialData?.durationMinutes ?? 60));
-  const [lateEntry, setLateEntry] = useState(initialData ? (initialData.lateEntryMinutes == null ? "" : String(initialData.lateEntryMinutes)) : "10");
+  const [lateEntry, setLateEntry] = useState(initialData ? (initialData.lateEntryMinutes == null ? "" : String(initialData.lateEntryMinutes)) : "0");
   const [scheduleMode, setScheduleMode] = useState<ScheduleMode>(initialData?.scheduleMode ?? "OTOMATIS");
   const [isSimulation, setIsSimulation] = useState(initialData?.name?.startsWith("[SIMULASI]") ?? false);
   const formRef = useRef<HTMLFormElement>(null);
   const selected = competitions.find((row) => row.id === competitionId);
   const groups = useMemo(() => (selected?.jenjangGroups?.length ? selected.jenjangGroups : []), [selected]);
   const isEdit = Boolean(examId);
+
+  // Auto-calculate endAt based on startAt + duration
+  useEffect(() => {
+    if (startAt && duration) {
+      const startDate = new Date(startAt);
+      const durationMinutes = parseInt(duration, 10);
+      if (!isNaN(startDate.getTime()) && !isNaN(durationMinutes)) {
+        const endDate = new Date(startDate.getTime() + durationMinutes * 60 * 1000);
+        // Format to datetime-local (YYYY-MM-DDTHH:mm)
+        const formatted = new Date(endDate.getTime() - (endDate.getTimezoneOffset() * 60 * 1000))
+          .toISOString()
+          .slice(0, 16);
+        setEndAt(formatted);
+      }
+    }
+  }, [startAt, duration]);
 
   useEffect(() => {
     let cancelled = false;
@@ -913,12 +929,13 @@ export function ExamForm({
         </label>
         <label className="flex flex-col gap-1.5 text-sm font-semibold text-ink">
           Jam selesai ujian (WIB)
-          <input name="endsAt" type="datetime-local" required value={endAt} onChange={(event) => setEndAt(event.target.value)} className="w-full rounded-xl border border-line px-3 py-2.5 font-normal" />
+          <input name="endsAt" type="datetime-local" required value={endAt} readOnly className="w-full rounded-xl border border-line bg-page/50 px-3 py-2.5 font-normal" />
+          <span className="text-xs font-normal text-ink-muted">Otomatis dihitung dari jam mulai + durasi</span>
         </label>
         <label className="flex flex-col gap-1.5 text-sm font-semibold text-ink">
           Batas terlambat (menit)
           <input name="lateEntryMinutes" type="number" min={0} value={lateEntry} onChange={(event) => setLateEntry(event.target.value)} placeholder="Kosong = sampai jam selesai" className="rounded-xl border border-line px-3 py-2.5 font-normal" />
-          <span className="text-xs font-normal text-ink-muted">Kosongkan bila peserta boleh masuk sampai jam selesai. Isi 10 untuk batas 10 menit setelah mulai.</span>
+          <span className="text-xs font-normal text-ink-muted">Kosongkan bila peserta boleh masuk sampai jam selesai. Isi 0 untuk tidak ada toleransi keterlambatan.</span>
         </label>
         <label className="flex flex-col gap-1.5 text-sm font-semibold text-ink">
           Status penerbitan

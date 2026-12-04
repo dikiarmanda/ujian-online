@@ -118,6 +118,8 @@ export default async function LaporanDetailPage({ params }: { params: Promise<{ 
             violations: row.violations,
             attemptId: row.attemptId,
             rank: row.rank,
+            durationMinutes: row.durationMinutes,
+            remainingMinutes: row.remainingMinutes,
           }))}
           items={report.items}
         />

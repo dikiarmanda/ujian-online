@@ -246,7 +246,7 @@ export default async function MonitoringPage({
               <span key="status" className={`inline-flex rounded-md px-2 py-0.5 text-xs font-semibold ${row.status.className}`}>{row.status.label}</span>,
               <span key="start" className="text-xs text-ink-muted">{row.startedAt ? formatJakarta(row.startedAt) : "—"}</span>,
               <span key="elapsed" className="text-sm font-digits text-ink tabular-nums">{row.timeElapsed != null ? `${row.timeElapsed} menit` : "—"}</span>,
-              <span key="remaining" className={`text-sm font-digits tabular-nums ${row.timeRemaining != null && row.timeRemaining <= 5 ? "text-mark" : "text-ink"}`}>
+              <span key="remaining" className={`text-sm font-digits tabular-nums ${row.timeRemaining != null && row.timeRemaining <= 5 ? "text-red-500" : "text-ink"}`}>
                 {row.timeRemaining != null ? `${row.timeRemaining} menit` : "—"}
               </span>,
             ])}

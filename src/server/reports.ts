@@ -22,11 +22,28 @@ export async function examReport(examId: number) {
   });
   if (!exam) throw new AppError("Ujian tidak ditemukan.", 404);
 
+  const now = new Date();
   const rows = exam.attempts.map((attempt) => {
     let status = "Belum absen";
     if (attempt.attendedAt) status = "Sudah absen";
     if (attempt.startedAt && attempt.status === "IN_PROGRESS") status = "Mengerjakan";
     if (attempt.status !== "IN_PROGRESS") status = "Selesai";
+
+    // Calculate duration and remaining time
+    let durationMinutes: number | null = null;
+    let remainingMinutes: number | null = null;
+
+    if (attempt.startedAt) {
+      if (attempt.submittedAt) {
+        // Already finished: duration = submittedAt - startedAt
+        durationMinutes = Math.floor((attempt.submittedAt.getTime() - attempt.startedAt.getTime()) / 60000);
+      } else if (attempt.expiresAt && attempt.status === "IN_PROGRESS") {
+        // Still working: duration = now - startedAt, remaining = expiresAt - now
+        durationMinutes = Math.floor((now.getTime() - attempt.startedAt.getTime()) / 60000);
+        remainingMinutes = Math.max(0, Math.floor((attempt.expiresAt.getTime() - now.getTime()) / 60000));
+      }
+    }
+
     return {
       userId: attempt.userId,
       name: attempt.user.name,
@@ -41,6 +58,8 @@ export async function examReport(examId: number) {
       violations: attempt.violations.length,
       attemptId: attempt.id,
       rank: attempt.rank,
+      durationMinutes,
+      remainingMinutes,
     };
   }).sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity));
 

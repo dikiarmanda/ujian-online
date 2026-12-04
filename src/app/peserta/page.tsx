@@ -38,8 +38,7 @@ export default async function PesertaHome() {
 
   // Check if user is using Safe Exam Browser
   const userAgent = headerList.get("user-agent") || "";
-  // const isSEB = userAgent.toLowerCase().includes("seb") || userAgent.toLowerCase().includes("safe exam browser");
-  const isSEB = true;
+  const isSEB = userAgent.toLowerCase().includes("seb") || userAgent.toLowerCase().includes("safe exam browser");
 
   if (!user.competitionId) {
     return (
@@ -298,20 +297,20 @@ export default async function PesertaHome() {
                                 <FontAwesomeIcon icon={Icon.CheckCircle} className="size-5" />
                                 Ujian Selesai
                               </span>
-                            ) : isSEB ? (
-                              <Link href={`/peserta/ujian/${exam.id}`} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-brand px-6 text-sm font-semibold text-white shadow-sm transition hover:brightness-110 hover:shadow-md">
-                                <FontAwesomeIcon icon={attempt?.attendedAt ? Icon.ArrowRight : Icon.Home} className="size-5" />
-                                {attempt?.attendedAt ? "Lanjut ke Ujian" : "Masuk Waiting Room"}
-                              </Link>
-                            ) : (
+                            ) : exam.requireSeb && !isSEB ? (
                               <span className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-alert px-6 text-sm font-semibold text-white cursor-not-allowed">
                                 <FontAwesomeIcon icon={Icon.ExclamationCircle} className="size-5" />
                                 Masuk Waiting Room
                               </span>
+                            ) : (
+                              <Link href={`/peserta/ujian/${exam.id}`} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-brand px-6 text-sm font-semibold text-white shadow-sm transition hover:brightness-110 hover:shadow-md">
+                                <FontAwesomeIcon icon={attempt?.attendedAt ? Icon.ArrowRight : Icon.Home} className="size-5" />
+                                {attempt?.attendedAt ? "Lanjut ke Ujian" : "Masuk Waiting Room"}
+                              </Link>
                             )}
                           </div>
                         </div>
-                        {!isSEB && view.status !== "Selesai" && (
+                        {exam.requireSeb && !isSEB && view.status !== "Selesai" && (
                           <div className="mt-4 rounded-xl border-2 border-alert/30 bg-alert/10 p-4">
                             <div className="flex items-start gap-3">
                               <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-alert text-white">

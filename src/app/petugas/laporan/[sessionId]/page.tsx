@@ -112,6 +112,8 @@ export default async function LaporanDetailPetugasPage({ params }: { params: Pro
             attemptId: row.attemptId,
             rank: row.rank,
             examId: id,
+            durationMinutes: row.durationMinutes,
+            remainingMinutes: row.remainingMinutes,
           }))}
           items={report.items}
         />
