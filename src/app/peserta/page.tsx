@@ -9,8 +9,16 @@ import { prisma } from "@/server/db";
 import { formatJakarta } from "@/lib/format";
 import { asExamClock, getExamStatus } from "@/lib/exam-schedule";
 import { getCompetitionById } from "@/server/competitions";
+import { Metadata } from "next";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  other: {
+    "http-equiv": "refresh",
+    content: "60",
+  },
+};
 
 function attemptStatus(attempt: { attendedAt: Date | null; status: string; startedAt: Date | null } | undefined) {
   let status = "Belum absen";

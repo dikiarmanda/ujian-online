@@ -603,7 +603,8 @@ export function ExamForm({
   const [startAt, setStartAt] = useState(initialData?.startsAt ?? "");
   const [endAt, setEndAt] = useState(initialData?.endsAt ?? "");
   const [duration, setDuration] = useState(String(initialData?.durationMinutes ?? 60));
-  const [lateEntry, setLateEntry] = useState(initialData ? (initialData.lateEntryMinutes == null ? "" : String(initialData.lateEntryMinutes)) : "0");
+  const [lateEntry, setLateEntry] = useState(initialData ? (initialData.lateEntryMinutes == null ? "" : String(initialData.lateEntryMinutes)) : "");
+  const [lateEntryEnabled, setLateEntryEnabled] = useState(initialData?.lateEntryMinutes != null);
   const [scheduleMode, setScheduleMode] = useState<ScheduleMode>(initialData?.scheduleMode ?? "OTOMATIS");
   const [isSimulation, setIsSimulation] = useState(initialData?.name?.startsWith("[SIMULASI]") ?? false);
   const formRef = useRef<HTMLFormElement>(null);
@@ -934,8 +935,19 @@ export function ExamForm({
         </label>
         <label className="flex flex-col gap-1.5 text-sm font-semibold text-ink">
           Batas terlambat (menit)
-          <input name="lateEntryMinutes" type="number" min={0} value={lateEntry} onChange={(event) => setLateEntry(event.target.value)} placeholder="Kosong = sampai jam selesai" className="rounded-xl border border-line px-3 py-2.5 font-normal" />
-          <span className="text-xs font-normal text-ink-muted">Kosongkan bila peserta boleh masuk sampai jam selesai. Isi 0 untuk tidak ada toleransi keterlambatan.</span>
+          <label className="flex items-center gap-2.5 rounded-xl bg-page/80 px-3 py-3 text-sm text-ink">
+            <input type="checkbox" checked={lateEntryEnabled} onChange={(e) => {
+              setLateEntryEnabled(e.target.checked);
+              if (!e.target.checked) {
+                setLateEntry("");
+              } else if (lateEntry === "" || lateEntry === "0") {
+                setLateEntry("1");
+              }
+            }} className="size-4 accent-[var(--color-brand)]" />
+            Aktifkan batas terlambat
+          </label>
+          <input name="lateEntryMinutes" type="number" min={1} disabled={!lateEntryEnabled} value={lateEntry} onChange={(event) => setLateEntry(event.target.value)} placeholder={lateEntryEnabled ? "Minimal 1 menit" : "Centang di atas untuk mengisi"} className="rounded-xl border border-line px-3 py-2.5 font-normal disabled:opacity-60 disabled:bg-page/50" />
+          <span className="text-xs font-normal text-ink-muted">{lateEntryEnabled ? "Minimal 1 menit. Peserta boleh masuk sampai jam selesai jika tidak dicentang." : "Centang di atas untuk mengatur batas terlambat."}</span>
         </label>
         <label className="flex flex-col gap-1.5 text-sm font-semibold text-ink">
           Status penerbitan

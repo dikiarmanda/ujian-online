@@ -627,7 +627,7 @@ export async function attemptReport(attemptId: number) {
   };
 }
 
-export async function calculateRanks(examId: number) {
+export async function calculateRanks(examId: number, onProgress?: (current: number, total: number) => void) {
   // Fetch all completed exam attempts with grading done
   const attempts = await prisma.examAttempt.findMany({
     where: {
@@ -654,6 +654,8 @@ export async function calculateRanks(examId: number) {
     },
     orderBy: [{ totalScore: "desc" }, { submittedAt: "asc" }],
   });
+
+  const total = attempts.length;
 
   // Get competition level from first attempt (all have same exam)
   // Sementara semua lomba dianggap nasional, jadi competitionLevel tidak digunakan
@@ -716,6 +718,7 @@ export async function calculateRanks(examId: number) {
   // }
 
   // Calculate ranks within each group
+  let processed = 0;
   for (const groupAttempts of groups.values()) {
     // Sort by: totalScore desc, duration asc, submittedAt asc
     // 1. Total score tertinggi duluan
@@ -763,6 +766,9 @@ export async function calculateRanks(examId: number) {
         where: { id: attempt.id },
         data: { rank },
       });
+
+      processed++;
+      if (onProgress) onProgress(processed, total);
     }
   }
 

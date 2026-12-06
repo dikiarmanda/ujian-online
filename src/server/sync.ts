@@ -126,7 +126,7 @@ export function isUniqueConflict(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && (error as Prisma.PrismaClientKnownRequestError).code === "P2002";
 }
 
-export async function syncExamResultsToOmbn(examId: number, triggeredById: number | null, ipAddress?: string) {
+export async function syncExamResultsToOmbn(examId: number, triggeredById: number | null, ipAddress?: string, onProgress?: (current: number, total: number) => void) {
   const log = await prisma.syncLog.create({ data: { triggeredById } });
   let successCount = 0;
   let failedCount = 0;
@@ -153,7 +153,10 @@ export async function syncExamResultsToOmbn(examId: number, triggeredById: numbe
       },
     });
 
-    for (const attempt of examAttempts) {
+    const total = examAttempts.length;
+
+    for (let i = 0; i < examAttempts.length; i++) {
+      const attempt = examAttempts[i];
       const identity = attempt.user.identity?.trim();
       if (!identity) {
         failedCount += 1;
@@ -162,6 +165,7 @@ export async function syncExamResultsToOmbn(examId: number, triggeredById: numbe
           identity: null,
           reason: "Identity tidak ditemukan pada user.",
         });
+        if (onProgress) onProgress(i + 1, total);
         continue;
       }
 
@@ -181,6 +185,7 @@ export async function syncExamResultsToOmbn(examId: number, triggeredById: numbe
             identity,
             reason: "Peserta tidak ditemukan di database OMBN.",
           });
+          if (onProgress) onProgress(i + 1, total);
           continue;
         }
 
@@ -217,6 +222,8 @@ export async function syncExamResultsToOmbn(examId: number, triggeredById: numbe
           reason: error instanceof Error ? error.message : "Gagal menyimpan hasil ujian.",
         });
       }
+
+      if (onProgress) onProgress(i + 1, total);
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : "Sinkronisasi hasil ujian terhenti.";

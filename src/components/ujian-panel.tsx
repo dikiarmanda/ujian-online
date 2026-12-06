@@ -30,6 +30,7 @@ export function UjianPanel({ exams }: { exams: UjianRow[] }) {
   const [status, setStatus] = useState<StatusFilter>("ALL");
   const [startDate, setStartDate] = useState("");
   const [jenjang, setJenjang] = useState<string>("ALL");
+  const [competitionLevel, setCompetitionLevel] = useState<string>("PROVINSI");
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [bulkStatus, setBulkStatus] = useState<UjianRow["status"] | "">("");
   const [bulkPending, setBulkPending] = useState(false);
@@ -61,10 +62,15 @@ export function UjianPanel({ exams }: { exams: UjianRow[] }) {
         if (!hasJenjang) return false;
       }
 
+      // Competition level filter
+      if (competitionLevel !== "ALL" && exam.competitionLevel !== competitionLevel) {
+        return false;
+      }
+
       return true;
     });
     return result;
-  }, [deferred, exams, status, startDate, jenjang]);
+  }, [deferred, exams, status, startDate, jenjang, competitionLevel]);
 
   const filters: { id: StatusFilter; label: string }[] = [
     { id: "ALL", label: "Semua" },
@@ -165,6 +171,20 @@ export function UjianPanel({ exams }: { exams: UjianRow[] }) {
                 className="rounded-lg border border-line bg-page/60 px-3 py-2 text-sm text-ink focus:border-brand focus:bg-paper"
               />
             </div>
+            
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-medium text-ink-muted">Tingkat Lomba</label>
+              <select
+                value={competitionLevel}
+                onChange={(e) => setCompetitionLevel(e.target.value)}
+                className="rounded-lg border border-line bg-page/60 px-3 py-2 text-sm text-ink focus:border-brand focus:bg-paper">
+                <option value="ALL">Semua</option>
+                <option value="KABUPATEN">Kabupaten</option>
+                <option value="PROVINSI">Provinsi</option>
+                <option value="NASIONAL">Nasional</option>
+              </select>
+            </div>
+
             <div className="flex flex-col gap-1.5">
               <label className="text-xs font-medium text-ink-muted">Jenjang</label>
               <select

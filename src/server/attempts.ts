@@ -167,7 +167,6 @@ export async function startAttempt(examId: number, userId: number, jenjangGroup:
       throw new AppError("Ujian ini sudah dikirim.", 409);
     }
     if (exam.endedAt || !isAnswerAccepted(existing.expiresAt, now)) {
-      await finalizeAttempt(existing.id, "TIME_EXPIRED", userId, ipAddress, exam.endedAt ? "ujian_diakhiri" : "lapis_1");
       logWarn("ujian_akses_ditolak", { userId, ujianId: examId, ip: ipAddress, alasan: "waktu habis", sesiId: existing.id });
       throw new AppError("Waktu ujian sudah habis. Jawaban tidak dapat diubah.", 409);
     }
@@ -291,9 +290,7 @@ export async function getAttemptState(attemptId: number, userId: number) {
 
   const now = new Date();
   if (attempt.status === "IN_PROGRESS" && attempt.expiresAt) {
-    const penyebab = attempt.exam.endedAt ? "ujian_diakhiri" : null;
-    if (penyebab || !isAnswerAccepted(attempt.expiresAt, now)) {
-      await finalizeAttempt(attemptId, "TIME_EXPIRED", userId, undefined, penyebab ?? "lapis_1");
+    if (attempt.exam.endedAt || !isAnswerAccepted(attempt.expiresAt, now)) {
       attempt.status = "TIME_EXPIRED";
     }
   }
@@ -427,13 +424,6 @@ export async function saveAnswer(
   const effectiveExpires = cachedExpires ?? attempt.expiresAt;
 
   if (attempt.exam.endedAt || !effectiveExpires || !isAnswerAccepted(effectiveExpires, now)) {
-    await finalizeAttempt(
-      attemptId,
-      "TIME_EXPIRED",
-      userId,
-      undefined,
-      attempt.exam.endedAt ? "ujian_diakhiri" : "lapis_1",
-    );
     throw new AppError("Waktu ujian sudah habis. Jawaban tidak dapat diubah.", 409);
   }
   const order = (attempt.questionOrder as number[]) ?? [];
@@ -708,13 +698,6 @@ export async function readAttemptTiming(attemptId: number, userId: number) {
   if (attempt.status === "IN_PROGRESS" && attempt.expiresAt && attempt.startedAt) {
     const now = new Date();
     if (attempt.exam.endedAt || !isAnswerAccepted(attempt.expiresAt, now)) {
-      await finalizeAttempt(
-        attempt.id,
-        "TIME_EXPIRED",
-        userId,
-        undefined,
-        attempt.exam.endedAt ? "ujian_diakhiri" : "lapis_1",
-      );
       attempt.status = "TIME_EXPIRED";
     }
   }
@@ -747,13 +730,6 @@ export async function getExamStateForParticipant(examId: number, userId: number)
   });
   if (attempt?.status === "IN_PROGRESS" && attempt.expiresAt && attempt.startedAt) {
     if (clock.endedAt || !isAnswerAccepted(attempt.expiresAt, now)) {
-      await finalizeAttempt(
-        attempt.id,
-        "TIME_EXPIRED",
-        userId,
-        undefined,
-        clock.endedAt ? "ujian_diakhiri" : "lapis_1",
-      );
       attempt.status = "TIME_EXPIRED";
     }
   }

@@ -48,6 +48,14 @@ export function WaitingRoom({
     return () => window.clearInterval(timer);
   }, []);
 
+  // Auto-refresh halaman setiap 1 menit
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      window.location.reload();
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   useEffect(() => {
     const formatter = new Intl.DateTimeFormat("id-ID", {
       hour: "2-digit",
