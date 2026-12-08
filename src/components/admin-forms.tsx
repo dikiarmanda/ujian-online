@@ -930,8 +930,8 @@ export function ExamForm({
         </label>
         <label className="flex flex-col gap-1.5 text-sm font-semibold text-ink">
           Jam selesai ujian (WIB)
-          <input name="endsAt" type="datetime-local" required value={endAt} readOnly className="w-full rounded-xl border border-line bg-page/50 px-3 py-2.5 font-normal" />
-          <span className="text-xs font-normal text-ink-muted">Otomatis dihitung dari jam mulai + durasi</span>
+          <input name="endsAt" type="datetime-local" required value={endAt} onChange={(event) => setEndAt(event.target.value)} className="w-full rounded-xl border border-line px-3 py-2.5 font-normal" />
+          <span className="text-xs font-normal text-ink-muted">Otomatis dihitung dari jam mulai + durasi. Dapat diedit manual.</span>
         </label>
         <label className="flex flex-col gap-1.5 text-sm font-semibold text-ink">
           Batas terlambat (menit)
@@ -941,7 +941,7 @@ export function ExamForm({
               if (!e.target.checked) {
                 setLateEntry("");
               } else if (lateEntry === "" || lateEntry === "0") {
-                setLateEntry("1");
+                setLateEntry("15");
               }
             }} className="size-4 accent-[var(--color-brand)]" />
             Aktifkan batas terlambat

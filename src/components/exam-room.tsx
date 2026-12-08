@@ -148,12 +148,7 @@ export function ExamRoom({ initial }: { initial: ExamInitial }) {
     };
   }, [deadline, initial.attemptId, offset]);
 
-  const draftText =
-    question?.type === "ESSAY"
-      ? (answers[question.id]?.essayText ?? "")
-      : question?.type === "SHORT_ANSWER"
-        ? (answers[question.id]?.shortAnswerText ?? "")
-        : "";
+  const draftText = question?.type === "ESSAY" ? (answers[question.id]?.essayText ?? "") : question?.type === "SHORT_ANSWER" ? (answers[question.id]?.shortAnswerText ?? "") : "";
   useEffect(() => {
     if (!question || (question.type !== "ESSAY" && question.type !== "SHORT_ANSWER")) return;
     const questionId = question.id;
@@ -235,9 +230,7 @@ export function ExamRoom({ initial }: { initial: ExamInitial }) {
       <div className="grid grid-cols-5 gap-2">
         {initial.questions.map((item, itemIndex) => {
           const state = answers[item.id];
-          const filled = Boolean(
-            state && (state.selectedOptionId != null || (state.essayText ?? "").trim() || (state.shortAnswerText ?? "").trim()),
-          );
+          const filled = Boolean(state && (state.selectedOptionId != null || (state.essayText ?? "").trim() || (state.shortAnswerText ?? "").trim()));
           const doubtful = Boolean(state?.isDoubtful);
           const current = itemIndex === index;
           return (
@@ -249,7 +242,7 @@ export function ExamRoom({ initial }: { initial: ExamInitial }) {
           );
         })}
       </div>
-      <dl className="grid grid-cols-3 gap-2 text-center text-xs">
+      <dl className="grid grid-cols-2 gap-2 text-center text-xs">
         <div className="rounded-md bg-page px-2 py-2">
           <dt className="text-ink-muted">Terjawab</dt>
           <dd className="font-digits text-base font-semibold">{stats.answered}</dd>
@@ -257,10 +250,6 @@ export function ExamRoom({ initial }: { initial: ExamInitial }) {
         <div className="rounded-md bg-page px-2 py-2">
           <dt className="text-ink-muted">Belum</dt>
           <dd className="font-digits text-base font-semibold">{stats.unanswered}</dd>
-        </div>
-        <div className="rounded-md bg-page px-2 py-2">
-          <dt className="text-ink-muted">Ragu</dt>
-          <dd className="font-digits text-base font-semibold">{stats.doubtful}</dd>
         </div>
       </dl>
       <button type="button" className="mt-auto min-h-11 rounded-md bg-brand px-4 font-semibold text-white hover:brightness-110" onClick={() => setConfirming(true)}>
@@ -322,15 +311,7 @@ export function ExamRoom({ initial }: { initial: ExamInitial }) {
           ) : question.type === "SHORT_ANSWER" ? (
             <label className="mt-6 block">
               <span className="mb-2 block text-sm font-semibold">Jawaban singkat</span>
-              <input
-                type="text"
-                maxLength={500}
-                autoComplete="off"
-                spellCheck={false}
-                className="w-full rounded-md border border-line px-3 py-3 text-base"
-                value={answer.shortAnswerText ?? ""}
-                onChange={(event) => useExam.getState().patchAnswer(question.id, { shortAnswerText: event.target.value })}
-              />
+              <input type="text" maxLength={500} autoComplete="off" spellCheck={false} className="w-full rounded-md border border-line px-3 py-3 text-base" value={answer.shortAnswerText ?? ""} onChange={(event) => useExam.getState().patchAnswer(question.id, { shortAnswerText: event.target.value })} />
               <span className="mt-1 block text-xs text-ink-muted">Huruf besar dan kecil dianggap sama.</span>
             </label>
           ) : (
@@ -341,28 +322,18 @@ export function ExamRoom({ initial }: { initial: ExamInitial }) {
               <FontAwesomeIcon icon={Icon.ArrowLeft} className="w-5 h-5" />
               Sebelumnya
             </button>
-            <button
-              type="button"
-              className={`min-h-11 rounded-md border px-4 flex items-center gap-2 cursor-pointer ${answer.isDoubtful ? "border-mark-edge bg-mark text-mark-ink" : "border-line-strong"}`}
-              onClick={() => {
-                useExam.getState().patchAnswer(question.id, { isDoubtful: !answer.isDoubtful });
-                void persist(question.id);
-              }}>
-              <FontAwesomeIcon icon={Icon.QuestionCircle} className="w-5 h-5" />
-              Tandai ragu-ragu
-            </button>
-            <button
-              type="button"
-              className="min-h-11 rounded-md border border-alert px-4 flex items-center gap-2 text-alert hover:bg-alert/10 cursor-pointer"
-              onClick={() => {
-                setClearing(true);
-              }}>
-              <FontAwesomeIcon icon={Icon.Trash} className="w-5 h-5" />
-              Hapus jawaban
-            </button>
             <button type="button" className="min-h-11 rounded-md bg-brand px-4 font-semibold text-white hover:brightness-110 flex items-center gap-2 disabled:opacity-40 cursor-pointer" disabled={index === initial.questions.length - 1} onClick={() => void goTo(index + 1)}>
               Berikutnya
               <FontAwesomeIcon icon={Icon.ArrowRight} className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              className="min-h-11 rounded-md border border-alert ml-auto px-4 flex items-center gap-2 text-alert hover:bg-alert/10 cursor-pointer"
+              onClick={() => {
+                setClearing(true);
+              }}>
+              <FontAwesomeIcon icon={Icon.Xmark} className="w-5 h-5" />
+              Kosongkan jawaban
             </button>
           </div>
         </article>
@@ -416,7 +387,7 @@ export function ExamRoom({ initial }: { initial: ExamInitial }) {
       {clearing ? (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-ink/40 p-4">
           <div className="max-w-md rounded-md bg-paper p-6 shadow-overlay" role="dialog" aria-modal="true">
-            <p>Apakah Anda yakin ingin menghapus jawaban soal ini?</p>
+            <p>Apakah Anda yakin ingin mengosongkan jawaban soal ini?</p>
             <div className="mt-4 flex gap-2">
               <button
                 type="button"
@@ -426,7 +397,7 @@ export function ExamRoom({ initial }: { initial: ExamInitial }) {
                   void persist(question.id);
                   setClearing(false);
                 }}>
-                Ya, hapus
+                Ya, kosongkan
               </button>
               <button type="button" className="min-h-11 rounded-md border border-line-strong px-4" onClick={() => setClearing(false)}>
                 Batal
