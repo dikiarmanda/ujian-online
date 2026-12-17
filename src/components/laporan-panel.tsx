@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect } from "react";
+import { api } from "@/lib/api";
 import { DataTable } from "@/components/data-table";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { Icon } from "@/lib/icons";
@@ -11,6 +12,7 @@ export type LaporanSessionRow = {
   examName: string;
   sessionName: string;
   jenjangGroups: string;
+  competitionLevel: string;
   startsAt: Date;
   startsAtLabel: string;
   endsAtLabel: string;
@@ -37,6 +39,7 @@ function attendancePct(row: LaporanSessionRow) {
 export function LaporanPanel({ sessions }: { sessions: LaporanSessionRow[] }) {
   const [status, setStatus] = useState<StatusFilter>("ALL");
   const [startDate, setStartDate] = useState("");
+  const [pesertaCounts, setPesertaCounts] = useState<Record<number, number>>({});
 
   const filtered = useMemo(() => {
     return sessions.filter((session) => {
@@ -53,6 +56,30 @@ export function LaporanPanel({ sessions }: { sessions: LaporanSessionRow[] }) {
     });
   }, [sessions, status, startDate]);
 
+  // Fetch peserta counts for filtered sessions
+  useEffect(() => {
+    const fetchCounts = async () => {
+      const counts: Record<number, number> = {};
+      for (const session of filtered) {
+        try {
+          const result = await api<{ count: number }>("/api/admin/ombn-peserta-count", {
+            method: "POST",
+            body: { examId: session.id },
+          });
+          counts[session.id] = result.count;
+        } catch (error) {
+          console.error(`Failed to fetch peserta count for session ${session.id}:`, error);
+          counts[session.id] = 0;
+        }
+      }
+      setPesertaCounts(counts);
+    };
+
+    if (filtered.length > 0) {
+      fetchCounts();
+    }
+  }, [filtered]);
+
   const filters: { id: StatusFilter; label: string }[] = [
     { id: "ALL", label: "Semua" },
     { id: "live", label: "Berlangsung" },
@@ -60,12 +87,13 @@ export function LaporanPanel({ sessions }: { sessions: LaporanSessionRow[] }) {
     { id: "done", label: "Selesai" },
   ];
 
-  const headers = ["Status", "Ujian & sesi", "Jadwal", "Kehadiran", "Pengerjaan", "Aksi"];
+  const headers = ["Status", "Ujian & sesi", "Jadwal", "Peserta", "Kehadiran", "Pengerjaan", "Aksi"];
 
   const rows = useMemo(() => {
     return filtered.map((session) => {
       const meta = statusMeta[session.status];
       const pct = attendancePct(session);
+      const peserta = pesertaCounts[session.id] ?? 0;
       return [
         <span key={`status-${session.id}`} className={`inline-flex rounded-md px-2 py-1 text-xs font-semibold ${meta.className}`}>
           {meta.label}
@@ -74,11 +102,15 @@ export function LaporanPanel({ sessions }: { sessions: LaporanSessionRow[] }) {
           <Link href={`/admin/laporan/${session.id}`} className="font-semibold text-ink hover:text-brand block truncate">
             {session.examName} {session.jenjangGroups ? `(${JSON.parse(session.jenjangGroups).join(", ")})` : ""}
           </Link>
-          <span className="block text-xs text-ink-muted truncate">{session.sessionName}</span>
+          <span className="block text-xs text-ink-muted truncate">{session.competitionLevel}</span>
         </div>,
         <div key={`schedule-${session.id}`}>
           <span className="text-ink">{session.startsAtLabel}</span>
           <span className="block text-xs text-ink-muted">{session.durationMinutes} menit</span>
+        </div>,
+        <div key={`peserta-${session.id}`}>
+          <span className="font-digits font-semibold tabular-nums text-ink">{peserta}</span>
+          <span className="block text-xs text-ink-muted">peserta</span>
         </div>,
         <div key={`attendance-${session.id}`}>
           <span className="font-digits font-semibold tabular-nums text-ink">
@@ -109,7 +141,7 @@ export function LaporanPanel({ sessions }: { sessions: LaporanSessionRow[] }) {
         </div>,
       ];
     });
-  }, [filtered]);
+  }, [filtered, pesertaCounts]);
 
   return (
     <section className="flex flex-col gap-4 rounded-xl border border-line/80 bg-paper shadow-sm">

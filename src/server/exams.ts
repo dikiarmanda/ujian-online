@@ -558,9 +558,8 @@ export async function getOmbnPesertaCount(examId: number): Promise<number> {
     competition_id: BigInt(exam.competitionId),
     lomba_tagihan: { status: "LUNAS" },
   };
-  if (exam.competitionLevel === "PROVINSI") {
-    where.urut_kabupaten = { not: null };
-  } else if (exam.competitionLevel === "NASIONAL") {
+
+  if (exam.competitionLevel === "NASIONAL") {
     where.urut_provinsi = { not: null };
   }
 
@@ -568,7 +567,7 @@ export async function getOmbnPesertaCount(examId: number): Promise<number> {
 }
 
 export async function getExamParticipantCounts(examId: number) {
-  const exam = await prisma.exam.findUnique({ where: { id: examId, deletedAt: null }, select: { jenjangGroups: true } });
+  // const exam = await prisma.exam.findUnique({ where: { id: examId, deletedAt: null }, select: { jenjangGroups: true } });
   const attempts = await prisma.examAttempt.findMany({
     where: { examId },
     select: { attendedAt: true, startedAt: true, submittedAt: true, status: true },

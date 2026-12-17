@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { resetParticipantSession } from "@/server/auth/service";
-import { createExam, deleteExam, updateExam } from "@/server/exams";
+import { createExam, deleteExam, updateExam, getOmbnPesertaCount } from "@/server/exams";
 import { releaseLock } from "@/server/grading";
 import { json, readBody, requestIp, requireApiUser, withErrors } from "@/server/http";
 import { storeQuestionImage } from "@/server/image-upload";
@@ -179,6 +179,11 @@ export async function POST(req: Request, ctx: Ctx) {
       );
       await prisma.examAttempt.delete({ where: { id: body.attemptId } });
       return json({ ok: true });
+    }
+    if (action === "ombn-peserta-count") {
+      const body = await readBody(req, z.object({ examId: z.number().int().positive() }));
+      const count = await getOmbnPesertaCount(body.examId);
+      return json({ count });
     }
     return json({ error: "Tindakan tidak dikenal." }, 404);
   });

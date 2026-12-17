@@ -75,6 +75,7 @@ export default async function LaporanIndexPage() {
             examName: exam.name,
             sessionName: exam.phase,
             jenjangGroups: exam.jenjangGroups || "",
+            competitionLevel: exam.competitionLevel || "",
             startsAt: exam.startsAt,
             startsAtLabel: formatJakarta(exam.startsAt),
             endsAtLabel: "",

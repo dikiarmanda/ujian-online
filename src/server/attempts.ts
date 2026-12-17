@@ -465,7 +465,7 @@ export async function finalizeAttempt(
   reason: "SUBMITTED" | "TIME_EXPIRED",
   userId?: number,
   ipAddress?: string,
-  penyebab?: "manual" | "lapis_1" | "penyapu" | "ujian_diakhiri",
+  penyebab?: "manual" | "waktu_habis" | "penyapu" | "ujian_diakhiri",
 ) {
   const attempt = await prisma.examAttempt.findUnique({
     where: { id: attemptId },
@@ -588,7 +588,7 @@ export async function finalizeAttempt(
         lastQuestionIndex: Number((await redis.hget(metaKey(attemptId), "lastQuestionIndex")) ?? 0),
       },
     });
-    const cause = penyebab ?? (actual === "TIME_EXPIRED" ? "lapis_1" : "manual");
+    const cause = penyebab ?? (actual === "TIME_EXPIRED" ? "waktu_habis" : "manual");
     await writeAudit({
       userId: attempt.userId,
       action: actual === "TIME_EXPIRED" ? "auto_submit" : "SUBMIT",

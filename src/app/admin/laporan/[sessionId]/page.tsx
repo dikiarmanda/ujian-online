@@ -52,7 +52,8 @@ export default async function LaporanDetailPage({ params }: { params: Promise<{ 
   const inProgress = report.rows.filter((row) => row.status === "Mengerjakan").length;
   const pendingGrading = report.rows.filter((row) => row.gradingStatus === "NOT_GRADED" || row.gradingStatus === "PARTIAL").length;
   const hasRank = report.rows.some((row) => row.rank != null);
-
+  console.log(pesertaTerdaftar);
+  console.log(id);
   return (
     <AdminShell name={user.name} current="/admin/laporan">
       <div className="mx-auto flex max-w-6xl flex-col gap-8">
