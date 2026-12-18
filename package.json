@@ -1,6 +1,6 @@
 {
   "name": "ujian-online",
-  "version": "0.1.0",
+  "version": "1.0.5",
   "private": true,
   "overrides": {
     "mariadb": "^3.5.4",

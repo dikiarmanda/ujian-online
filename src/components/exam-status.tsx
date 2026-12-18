@@ -9,7 +9,7 @@ const publishMeta: Record<StoredExamStatus, { label: string; className: string }
 };
 
 const scheduleClass: Record<ExamScheduleStatus, string> = {
-  draft: "bg-page text-ink-muted",
+  belum_dimulai: "bg-page text-ink-muted",
   terjadwal: "bg-page text-ink-muted",
   ruang_tunggu: "bg-mark text-mark-ink",
   berlangsung: "bg-brand-soft text-brand",

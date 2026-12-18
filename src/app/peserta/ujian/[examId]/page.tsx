@@ -56,7 +56,7 @@ export default async function UjianPesertaPage({ params }: { params: Promise<{ e
 
   const now = new Date();
   const scheduleStatus = getExamStatus(asExamClock(exam), now);
-  if (scheduleStatus === "selesai" || scheduleStatus === "draft") {
+  if (scheduleStatus === "selesai") {
     return (
       <main className="flex min-h-screen items-center justify-center bg-page px-4">
         <p className="rounded-md border border-line bg-paper p-6 text-sm shadow-paper">Ujian sudah ditutup.</p>
