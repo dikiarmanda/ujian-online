@@ -4,7 +4,7 @@ export const MAX_EXTRA_MINUTES = 60;
 export type ScheduleMode = "OTOMATIS" | "MANUAL";
 export type StoredExamStatus = "DRAFT" | "PUBLISHED" | "ARCHIVED";
 export type StoredPhase = "NOT_STARTED" | "RUNNING" | "ENDED";
-export type ExamScheduleStatus = "draft" | "terjadwal" | "ruang_tunggu" | "berlangsung" | "selesai";
+export type ExamScheduleStatus = "belum_dimulai" | "terjadwal" | "ruang_tunggu" | "berlangsung" | "selesai";
 
 export type ExamClock = {
   status: StoredExamStatus;
@@ -20,16 +20,16 @@ export type ExamClock = {
 };
 
 export const SCHEDULE_STATUS_LABEL: Record<ExamScheduleStatus, string> = {
-  draft: "Draf",
+  belum_dimulai: "Belum Dimulai",
   terjadwal: "Terjadwal",
-  ruang_tunggu: "Ruang tunggu",
+  ruang_tunggu: "Ruang Tunggu",
   berlangsung: "Berlangsung",
   selesai: "Selesai",
 };
 
 export function getExamStatus(exam: ExamClock | null | undefined, now: Date): ExamScheduleStatus {
   if (exam == null) return "selesai";
-  if (exam.status === "DRAFT") return "draft";
+  if (exam.status === "DRAFT") return "belum_dimulai";
   if (exam.status === "ARCHIVED" || exam.endedAt || now.getTime() >= exam.endsAt.getTime()) return "selesai";
 
   const manualStarted = exam.scheduleMode === "MANUAL" && (exam.phase === "RUNNING" || exam.startedAt != null);
