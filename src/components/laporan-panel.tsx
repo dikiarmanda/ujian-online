@@ -134,7 +134,13 @@ export function LaporanPanel({ sessions }: { sessions: LaporanSessionRow[] }) {
         </span>,
         <div key={`name-${session.id}`} className="max-w-sm">
           <Link href={`/admin/laporan/${session.id}`} className="font-semibold text-ink hover:text-brand block truncate">
-            {session.examName} {session.jenjangGroups ? `(${JSON.parse(session.jenjangGroups).join(", ")})` : ""}
+            {session.examName} {session.jenjangGroups ? (() => {
+              try {
+                return `(${JSON.parse(session.jenjangGroups).join(", ")})`;
+              } catch {
+                return `(${session.jenjangGroups})`;
+              }
+            })() : ""}
           </Link>
           <span className="block text-xs text-ink-muted truncate">{session.competitionLevel}</span>
         </div>,
@@ -242,7 +248,7 @@ export function LaporanPanel({ sessions }: { sessions: LaporanSessionRow[] }) {
                 const url = window.URL.createObjectURL(blob);
                 const a = document.createElement("a");
                 a.href = url;
-                a.download = `laporan-bulk-${new Date().toISOString().split("T")[0]}.xls`;
+                a.download = `laporan-ujian-${new Date().toISOString().split("T")[0]}.xls`;
                 document.body.appendChild(a);
                 a.click();
                 window.URL.revokeObjectURL(url);

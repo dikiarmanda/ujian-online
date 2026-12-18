@@ -796,17 +796,35 @@ export async function bulkReport(sessionIds: number[]) {
 }
 
 export function bulkReportWorkbook(reports: { id: number; report: Awaited<ReturnType<typeof examReport>> }[]): string {
-  const summaryData = reports.map(({ id, report }) => [
-    report.examName,
-    report.jenjangGroups ? JSON.parse(report.jenjangGroups).join(", ") : "",
-    report.competitionLevel ? JSON.parse(report.competitionLevel).join(", ") : "",
-    formatDateTime(report.startsAt),
-    String(report.durationMinutes),
-    String(report.attendance.assigned),
-    String(report.attendance.attended),
-    String(report.rows.filter(r => r.status === "Mengerjakan").length),
-    String(report.rows.filter(r => r.status === "Selesai").length),
-  ]);
+  const summaryData = reports.map(({ id, report }) => {
+    let jenjang = "";
+    if (report.jenjangGroups) {
+      try {
+        jenjang = JSON.parse(report.jenjangGroups).join(", ");
+      } catch {
+        jenjang = report.jenjangGroups;
+      }
+    }
+    let tingkat = "";
+    if (report.competitionLevel) {
+      try {
+        tingkat = JSON.parse(report.competitionLevel).join(", ");
+      } catch {
+        tingkat = report.competitionLevel;
+      }
+    }
+    return [
+      report.examName,
+      jenjang,
+      tingkat,
+      formatDateTime(report.startsAt),
+      String(report.durationMinutes),
+      String(report.attendance.assigned),
+      String(report.attendance.attended),
+      String(report.rows.filter(r => r.status === "Mengerjakan").length),
+      String(report.rows.filter(r => r.status === "Selesai").length),
+    ];
+  });
 
   const summary = sheet(
     "Ringkasan",
