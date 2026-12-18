@@ -172,7 +172,11 @@ export function reportWorkbook(report: Awaited<ReturnType<typeof examReport>>): 
   );
   return `<?xml version="1.0"?>
 <?mso-application progid="Excel.Sheet"?>
-<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:o="urn:schemas-microsoft-com:office:office"
+ xmlns:x="urn:schemas-microsoft-com:office:excel"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:html="http://www.w3.org/TR/REC-html40">
 ${nilai}${absensi}${pelanggaran}${butir}
 </Workbook>`;
 }
@@ -777,3 +781,55 @@ export async function calculateRanks(examId: number, onProgress?: (current: numb
 
 /** Alias lama untuk kompatibilitas sementara. */
 export const sessionReport = examReport;
+
+export async function bulkReport(sessionIds: number[]) {
+  const reports = [];
+  for (const id of sessionIds) {
+    try {
+      const report = await examReport(id);
+      reports.push({ id, report });
+    } catch (error) {
+      console.error(`Failed to get report for session ${id}:`, error);
+    }
+  }
+  return reports;
+}
+
+export function bulkReportWorkbook(reports: { id: number; report: Awaited<ReturnType<typeof examReport>> }[]): string {
+  const summaryData = reports.map(({ id, report }) => [
+    report.examName,
+    report.jenjangGroups ? JSON.parse(report.jenjangGroups).join(", ") : "",
+    report.competitionLevel ? JSON.parse(report.competitionLevel).join(", ") : "",
+    formatDateTime(report.startsAt),
+    String(report.durationMinutes),
+    String(report.attendance.assigned),
+    String(report.attendance.attended),
+    String(report.rows.filter(r => r.status === "Mengerjakan").length),
+    String(report.rows.filter(r => r.status === "Selesai").length),
+  ]);
+
+  const summary = sheet(
+    "Ringkasan",
+    ["Ujian", "Jenjang", "Tingkat", "Mulai", "Durasi (menit)", "Peserta", "Hadir", "Mengerjakan", "Selesai"],
+    summaryData,
+  );
+
+  return `<?xml version="1.0"?>
+  <?mso-application progid="Excel.Sheet"?>
+  <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+    xmlns:o="urn:schemas-microsoft-com:office:office"
+    xmlns:x="urn:schemas-microsoft-com:office:excel"
+    xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"
+    xmlns:html="http://www.w3.org/TR/REC-html40">
+    ${summary}
+  </Workbook>`;
+}
+
+function formatDateTime(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${year}-${month}-${day} ${hours}:${minutes}`;
+}

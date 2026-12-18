@@ -39,6 +39,13 @@ export default async function LaporanIndexPage() {
   });
   const attendedMap = new Map(attendedCounts.map((row) => [row.examId, row._count._all]));
 
+  const selesaiCounts = await prisma.examAttempt.groupBy({
+    by: ["examId"],
+    where: { status: { in: ["SUBMITTED", "TIME_EXPIRED"] } },
+    _count: { _all: true },
+  });
+  const selesaiMap = new Map(selesaiCounts.map((row) => [row.examId, row._count._all]));
+
   const live = exams.filter((exam) => getExamStatus(exam.phase, exam.startsAt, now) === "live").length;
   const upcoming = exams.filter((exam) => getExamStatus(exam.phase, exam.startsAt, now) === "upcoming").length;
   const done = exams.filter((exam) => getExamStatus(exam.phase, exam.startsAt, now) === "done").length;
@@ -83,6 +90,7 @@ export default async function LaporanIndexPage() {
             participantCount: exam._count.attempts,
             attendanceCount: attendedMap.get(exam.id) ?? 0,
             attemptCount: exam._count.attempts,
+            selesaiCount: selesaiMap.get(exam.id) ?? 0,
             status: getExamStatus(exam.phase, exam.startsAt, now),
           }))}
         />
