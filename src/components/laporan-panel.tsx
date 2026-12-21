@@ -17,7 +17,6 @@ export type LaporanSessionRow = {
   startsAtLabel: string;
   endsAtLabel: string;
   durationMinutes: number;
-  participantCount: number;
   attendanceCount: number;
   attemptCount: number;
   selesaiCount: number;

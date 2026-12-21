@@ -25,7 +25,7 @@ export default async function LaporanIndexPage() {
     prisma.exam.findMany({
       where: { deletedAt: null },
       include: {
-        _count: { select: { attempts: true } },
+        _count: { select: { attempts: { where: { startedAt: { not: null } } } } },
       },
       orderBy: { startsAt: "desc" },
     }),
@@ -87,7 +87,6 @@ export default async function LaporanIndexPage() {
             startsAtLabel: formatJakarta(exam.startsAt),
             endsAtLabel: "",
             durationMinutes: exam.durationMinutes,
-            participantCount: exam._count.attempts,
             attendanceCount: attendedMap.get(exam.id) ?? 0,
             attemptCount: exam._count.attempts,
             selesaiCount: selesaiMap.get(exam.id) ?? 0,
