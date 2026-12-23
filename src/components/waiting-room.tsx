@@ -122,7 +122,7 @@ export function WaitingRoom({
               <li
                 key={label}
                 className={`rounded-md px-2 py-2 text-center ${active ? "bg-brand-soft font-semibold text-brand" : done ? "bg-brand text-white" : "bg-page text-ink-muted"}`}>
-                {index + 1}. {label}
+                {label}
               </li>
             );
           })}

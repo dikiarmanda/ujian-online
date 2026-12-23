@@ -260,22 +260,31 @@ export function ExamRoom({ initial }: { initial: ExamInitial }) {
 
   return (
     <div id="lembar-ujian" className="min-h-screen bg-page lg:grid lg:grid-cols-[1fr_320px]">
-      <section className="px-4 py-5 lg:px-10">
-        <header className="mb-4 flex items-center justify-between gap-3">
+      <section className="px-4 py-5 lg:px-10 pt-24 lg:pt-5">
+        {/* Mobile Fixed Header */}
+        <header className="fixed top-0 left-0 right-0 z-10 flex items-center justify-between gap-3 bg-page px-4 py-3 shadow-sm lg:hidden border-b border-line/80">
           <div>
             <p className="text-sm font-semibold">{initial.examName}</p>
             <p className="text-sm text-ink-muted">{initial.sessionName}</p>
             <p className={`text-xs ${saveState === "error" ? "text-alert" : "text-ink-muted"}`}>{saveLabel}</p>
           </div>
-          <div className="lg:hidden">
+          <div>
             <p className={`font-digits text-lg ${urgent ? "text-alert" : "text-brand"}`}>{clock}</p>
-            <button type="button" className="text-sm font-semibold text-brand" onClick={() => setDrawer(true)}>
+            <button type="button" className="bg-brand text-sm font-semibold text-white px-3 py-1 rounded-md" onClick={() => setDrawer(true)}>
               Daftar soal
             </button>
           </div>
         </header>
+        {/* Desktop Header */}
+        <header className="mb-4 hidden lg:flex items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-semibold">{initial.examName}</p>
+            <p className="text-sm text-ink-muted">{initial.sessionName}</p>
+            <p className={`text-xs ${saveState === "error" ? "text-alert" : "text-ink-muted"}`}>{saveLabel}</p>
+          </div>
+        </header>
         <article
-          className="w-full rounded-md border border-line bg-paper p-6 shadow-paper"
+          className="w-full rounded-md border border-line bg-paper p-4 lg:p-6 shadow-paper"
           onKeyDown={(event) => {
             if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return;
             if (event.key === "ArrowRight" && index < initial.questions.length - 1) void goTo(index + 1);
@@ -284,15 +293,15 @@ export function ExamRoom({ initial }: { initial: ExamInitial }) {
           <h1 className="text-xs font-semibold tracking-wide text-brand uppercase">
             Soal {index + 1} dari {initial.questions.length}
           </h1>
-          <RichHtml html={question.body} className="mt-3 text-question" />
+          <RichHtml html={question.body} className="mt-3 text-question text-sm lg:text-base" />
           {question.imagePath ? <img src={mediaUrl(question.imagePath) ?? ""} alt="" className="mt-4 max-h-80 rounded-sm" /> : null}
           {question.type === "MULTIPLE_CHOICE" ? (
-            <div className="mt-6 flex flex-col gap-2" role="radiogroup" aria-label="Pilihan jawaban">
+            <div className="mt-4 lg:mt-6 flex flex-col gap-2" role="radiogroup" aria-label="Pilihan jawaban">
               {question.options.map((option) => {
                 const selected = answer.selectedOptionId === option.id;
                 return (
-                  <label key={option.id} className={`flex min-h-12 cursor-pointer items-start gap-3 rounded-md border px-3 py-2 ${selected ? "border-brand bg-brand-soft" : "border-line hover:border-line-strong"}`}>
-                    <span className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full font-digits text-sm ${selected ? "bg-brand text-white" : "bg-page text-ink-muted"}`}>{String.fromCharCode(65 + question.options.findIndex((o) => o.id === option.id))}</span>
+                  <label key={option.id} className={`flex min-h-10 lg:min-h-12 cursor-pointer items-start gap-2 lg:gap-3 rounded-md border px-2 lg:px-3 py-2 ${selected ? "border-brand bg-brand-soft" : "border-line hover:border-line-strong"}`}>
+                    <span className={`mt-0.5 flex size-6 lg:size-7 shrink-0 items-center justify-center rounded-full font-digits text-xs lg:text-sm ${selected ? "bg-brand text-white" : "bg-page text-ink-muted"}`}>{String.fromCharCode(65 + question.options.findIndex((o) => o.id === option.id))}</span>
                     <input
                       type="radio"
                       name={`soal-${question.id}`}
@@ -303,40 +312,50 @@ export function ExamRoom({ initial }: { initial: ExamInitial }) {
                         void persist(question.id);
                       }}
                     />
-                    <RichHtml as="span" html={option.body} />
+                    <RichHtml as="span" html={option.body} className="text-sm lg:text-base" />
                   </label>
                 );
               })}
             </div>
           ) : question.type === "SHORT_ANSWER" ? (
-            <label className="mt-6 block">
-              <span className="mb-2 block text-sm font-semibold">Jawaban singkat</span>
-              <input type="text" maxLength={500} autoComplete="off" spellCheck={false} className="w-full rounded-md border border-line px-3 py-3 text-base" value={answer.shortAnswerText ?? ""} onChange={(event) => useExam.getState().patchAnswer(question.id, { shortAnswerText: event.target.value })} />
+            <label className="mt-4 lg:mt-6 block">
+              <span className="mb-2 block text-xs lg:text-sm font-semibold">Jawaban singkat</span>
+              <input type="text" maxLength={500} autoComplete="off" spellCheck={false} className="w-full rounded-md border border-line px-2 lg:px-3 py-2 lg:py-3 text-sm lg:text-base" value={answer.shortAnswerText ?? ""} onChange={(event) => useExam.getState().patchAnswer(question.id, { shortAnswerText: event.target.value })} />
               <span className="mt-1 block text-xs text-ink-muted">Huruf besar dan kecil dianggap sama.</span>
             </label>
           ) : (
-            <textarea className="mt-6 min-h-48 w-full text-base" value={answer.essayText ?? ""} onChange={(event) => useExam.getState().patchAnswer(question.id, { essayText: event.target.value })} />
+            <textarea className="mt-4 lg:mt-6 min-h-40 lg:min-h-48 w-full text-sm lg:text-base" value={answer.essayText ?? ""} onChange={(event) => useExam.getState().patchAnswer(question.id, { essayText: event.target.value })} />
           )}
-          <div className="mt-6 flex flex-wrap gap-2">
-            <button type="button" className="min-h-11 rounded-md border border-line-strong px-4 flex items-center gap-2 disabled:opacity-40 cursor-pointer" disabled={index === 0} onClick={() => void goTo(index - 1)}>
-              <FontAwesomeIcon icon={Icon.ArrowLeft} className="w-5 h-5" />
+          <div className="mt-4 lg:mt-6 flex flex-wrap gap-2">
+            <button type="button" className="min-h-10 lg:min-h-11 rounded-md border border-line-strong px-3 lg:px-4 flex items-center gap-2 disabled:opacity-40 cursor-pointer text-sm lg:text-base" disabled={index === 0} onClick={() => void goTo(index - 1)}>
+              <FontAwesomeIcon icon={Icon.ArrowLeft} className="w-4 h-4 lg:w-5 lg:h-5" />
               Sebelumnya
             </button>
-            <button type="button" className="min-h-11 rounded-md bg-brand px-4 font-semibold text-white hover:brightness-110 flex items-center gap-2 disabled:opacity-40 cursor-pointer" disabled={index === initial.questions.length - 1} onClick={() => void goTo(index + 1)}>
+            <button type="button" className="min-h-10 lg:min-h-11 rounded-md bg-brand px-3 lg:px-4 font-semibold text-white hover:brightness-110 flex items-center gap-2 disabled:opacity-40 cursor-pointer text-sm lg:text-base" disabled={index === initial.questions.length - 1} onClick={() => void goTo(index + 1)}>
               Berikutnya
-              <FontAwesomeIcon icon={Icon.ArrowRight} className="w-5 h-5" />
+              <FontAwesomeIcon icon={Icon.ArrowRight} className="w-4 h-4 lg:w-5 lg:h-5" />
             </button>
             <button
               type="button"
-              className="min-h-11 rounded-md border border-alert ml-auto px-4 flex items-center gap-2 text-alert hover:bg-alert/10 cursor-pointer"
+              className="min-h-10 lg:min-h-11 rounded-md border border-alert ml-md-auto px-3 lg:px-4 flex items-center gap-2 text-alert hover:bg-alert/10 cursor-pointer text-sm lg:text-base"
               onClick={() => {
                 setClearing(true);
               }}>
-              <FontAwesomeIcon icon={Icon.Xmark} className="w-5 h-5" />
+              <FontAwesomeIcon icon={Icon.Xmark} className="w-4 h-4 lg:w-5 lg:h-5" />
               Kosongkan jawaban
             </button>
           </div>
         </article>
+        
+        {/* Mobile Submit Button - Only on last question */}
+        {index === initial.questions.length - 1 && (
+          <button
+            type="button"
+            className="lg:hidden mt-4 w-full min-h-11 rounded-md bg-brand px-4 font-semibold text-white hover:brightness-110"
+            onClick={() => setConfirming(true)}>
+            Kirim jawaban
+          </button>
+        )}
       </section>
       <div className="hidden lg:block">{panel}</div>
       {drawer ? (

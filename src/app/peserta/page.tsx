@@ -98,7 +98,7 @@ export default async function PesertaHome() {
 
         <div className="grid gap-6 lg:grid-cols-[350px_1fr]">
           {/* Left Column - Tata Tertib */}
-          <aside className="lg:sticky lg:top-8 lg:self-start">
+          <aside className="order-last lg:order-first lg:sticky lg:top-8 lg:self-start">
             <div className="overflow-hidden rounded-2xl border border-line/80 bg-white shadow-sm">
               <div className="border-b border-line/70 bg-gradient-to-r from-brand-soft to-brand-soft/50 px-5 py-4">
                 <div className="flex items-center gap-3">
@@ -267,7 +267,7 @@ export default async function PesertaHome() {
                   return (
                     <div className="overflow-hidden rounded-2xl border border-line/80 bg-white shadow-sm">
                       <div className="border-b border-line/70 bg-gradient-to-r from-brand to-brand/80 px-6 py-4">
-                        <div className="flex items-center justify-between">
+                        <div className="flex flex-wrap items-center justify-between space-y-2">
                           <div className="flex items-center gap-3">
                             <div className="flex size-10 items-center justify-center rounded-full bg-white text-brand">
                               <FontAwesomeIcon icon={Icon.CheckCircle} className="size-5" />
@@ -287,7 +287,7 @@ export default async function PesertaHome() {
                       </div>
                       <div className="p-6">
                         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                          <div className="flex items-center gap-4 text-sm">
+                          <div className="flex flex-wrap items-center gap-4 text-sm">
                             <div className="flex items-center gap-2">
                               <FontAwesomeIcon icon={Icon.Clock} className="size-4 text-ink-muted" />
                               <span className="text-ink-muted">Jadwal:</span>
